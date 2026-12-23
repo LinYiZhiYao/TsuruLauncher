@@ -91,7 +91,6 @@ namespace TsuruLauncher.Controls
 
         private bool _pendingCape;
         private bool _ready;                  // 网页加载完成
-        private bool _pendingPush;            // 有皮肤要推、但网页还没就绪
         private BitmapImage? _pendingSkin;
         private bool _pendingSlim;
 
@@ -284,7 +283,6 @@ namespace TsuruLauncher.Controls
 
             if (!_ready)
             {
-                _pendingPush = true;
                 _pendingSkin = skin;
                 _pendingSlim = slim;
                 return;
@@ -295,7 +293,6 @@ namespace TsuruLauncher.Controls
 
         private void PushSkin(BitmapImage? skin, bool slim)
         {
-            _pendingPush = false;
             if (skin == null || !_ready) return;
 
             try

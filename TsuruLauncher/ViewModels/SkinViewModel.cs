@@ -72,7 +72,7 @@ namespace TsuruLauncher.ViewModels
         public bool IsSlim { get; }
 
         /// <summary>卡片缩略图边长（px）。渲染一次就缓存，取大一点免得放大糊。</summary>
-        public const int ThumbnailSize = 192;
+        public const int ThumbnailSize = 128;   // 卡片里只显示 ~48-64px，192 是 3-4 倍多余像素
 
         /// <summary>缩略图的偏转角 —— 比预览区转得多一点，卡片上更看得出是个 3D 模型。</summary>
         public const double ThumbnailYaw = -25;
@@ -913,7 +913,6 @@ namespace TsuruLauncher.ViewModels
         public void Reload()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            int thumbs = 0;
             try
             {
                 string? keep = SavedSkins.FirstOrDefault(s => s.IsSelected)?.Path;

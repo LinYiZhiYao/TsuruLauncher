@@ -7,6 +7,7 @@
         MinHeight="360" MinWidth="640"
         WindowStartupLocation="CenterOwner"
         Background="#0A0D12"
+        TextElement.Foreground="#C6D2E2"
         FontFamily="Microsoft YaHei UI"
         TextOptions.TextFormattingMode="Display">
         <Window.Resources>

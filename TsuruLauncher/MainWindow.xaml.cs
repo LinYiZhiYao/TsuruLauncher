@@ -16,6 +16,9 @@ namespace TsuruLauncher
     {
         private DispatcherTimer? _preloadDismissTimer;
         private bool _isNavigatingBack;
+        private bool _splashDismissed;
+        private bool _warmingPagesInSplash;
+        private TaskCompletionSource<bool>? _splashDoneTcs;
 
         // Top-level pages are cached singletons so navigation (and language
         // switches) never throw away the user's state (search, scroll, etc.).
@@ -24,6 +27,7 @@ namespace TsuruLauncher
         public MainWindow()
         {
             InitializeComponent();
+            LoadHighResSplashLogo();
             this.KeyDown += Window_KeyDown;
 
             // 动效偏好一次性打在日志里：默认全量播放，只有显式 opt-out 才降级
@@ -63,36 +67,18 @@ namespace TsuruLauncher
             }
             catch { }
 
-            // WebView2 预热：等启动高峰过去再跑。
-            // 不预热的话，用户点进皮肤页那一瞬间要现启动 chromium（~2s），
-            // 正好顶掉页面滑入动画 —— 表现就是「滑入时卡一下」。
+            // 所有预热（WebView2 Chromium + 全 6 个主页面 + 在线资源缓存）已全部前置到
+            // MainWindow_Loaded 的开屏预加载阶段统一完成，不再在进入主界面 6s/8s 后后台突袭卡顿。
+            // 仅在设置了 TSURU_SELFTEST 环境变量时，在开屏结束后运行对应自检流程。
             this.Loaded += async (_, __) =>
             {
                 try
                 {
-                    await Task.Delay(6000);
-                    await Controls.SkinPreviewWeb.PrewarmAsync(WebViewPrewarmHost);
-
-                    // 页面预热：首次创建 SkinPage 要解析 41KB 的 XAML + 建整棵控件树，
-                    // 这段同步开销会把页面转场动画的时钟卡住 —— 逐帧采样显示进场 280ms 内
-                    // 位移和透明度一点没推进，然后一次性跳到终点，
-                    // 表现就是「打开皮肤页时内容猛地向上跳一下」。提前建好就没这问题了。
-                    await Task.Delay(2000);
-                    GetCachedPage("skin", () => new Views.SkinPage());
-                    Utilities.Logger.LogInfo("[Prewarm] 皮肤页已预创建");
-
-                    // 自检：TSURU_SELFTEST=skinwarm —— 预热跑完再进皮肤页，用来验证转场是否顺畅。
-                    // 间隔留长一点：预热完紧接着导航的话，皮肤页的首次布局会和进场动画抢时钟，
-                    // 测出来的进场值全是 0（真实场景用户手点，中间隔很久，不会撞在一起）。
-                    if (Environment.GetEnvironmentVariable("TSURU_SELFTEST") == "skinwarm")
-                    {
-                        await Task.Delay(3000);
-                        NavigateTo("skin");
-                    }
+                    await RunSelfTestIfConfiguredAsync();
                 }
                 catch (Exception ex)
                 {
-                    Utilities.Logger.LogError(ex, "MainWindow.PrewarmWebView");
+                    Utilities.Logger.LogError(ex, "MainWindow.SelfTestRunner");
                 }
             };
 
@@ -100,7 +86,7 @@ namespace TsuruLauncher
             // DynamicResource texts refresh immediately; cached pages keep state.
             TsuruLauncher.App.LanguageChanged += () =>
             {
-                Dispatcher.Invoke(() =>
+                Dispatcher.BeginInvoke(() =>
                 {
                     if (RootFrame.Content is System.Windows.Controls.Page current)
                     {
@@ -125,7 +111,7 @@ namespace TsuruLauncher
 
                 vm.NotificationService.OnShowNotification += (msg) => 
                 {
-                    Dispatcher.Invoke(() => 
+                    Dispatcher.BeginInvoke(() => 
                     {
                         NotificationToast? toastRef = null;
                         toastRef = new NotificationToast(msg, () => 
@@ -139,12 +125,12 @@ namespace TsuruLauncher
 
                 vm.PreloadProgressChanged += (progress, status) =>
                 {
-                    Dispatcher.Invoke(() => UpdatePreloadNotification(progress, status));
+                    Dispatcher.BeginInvoke(() => UpdatePreloadNotification(progress, status));
                 };
 
                 vm.PreloadCompleted += () =>
                 {
-                    Dispatcher.Invoke(() => ShowPreloadComplete());
+                    Dispatcher.BeginInvoke(() => ShowPreloadComplete());
                 };
 
                 // 进入 / 离开「资源整页浮层」时同步右侧边缘热区的可点状态
@@ -239,7 +225,6 @@ namespace TsuruLauncher
             {
                 MotionDiagnostics.NavigationStarted(tag.ToLower().Trim());
                 NavigateTo(tag.ToLower().Trim());
-                UpdateNavSlider(animate: true);
             }
             catch (Exception ex)
             {
@@ -335,6 +320,7 @@ namespace TsuruLauncher
 
         /// <summary>胶囊正在播位移动画（NavRailHost.SizeChanged 的被动刷新不要打断它）。</summary>
         private bool _navSliderAnimating;
+        private int _navSliderAnimToken;
 
         /// <summary>
         /// 导航滑动胶囊（Axolotl NavRail.vue:104-115 的 WPF 落地）。
@@ -401,9 +387,11 @@ namespace TsuruLauncher
                 double animatedHeight = NavSlider.Height;
 
                 NavSliderTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                NavSliderScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 NavSliderScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
                 NavSlider.BeginAnimation(FrameworkElement.HeightProperty, null);
-                NavSliderScale.ScaleY = 1.0;      // 永远不再用缩放补偿
+                NavSliderScale.ScaleX = 1.0;
+                NavSliderScale.ScaleY = 1.0;
 
                 NavSlider.Width = w;
                 NavSlider.Margin = new Thickness(origin.X, newY, 0, 0);   // 新格子（位移交给变换）
@@ -420,11 +408,12 @@ namespace TsuruLauncher
 
                 if (skipMotion)
                 {
+                    _navSliderAnimToken++;
+                    _navSliderAnimating = false;
                     NavSliderTranslate.Y = 0;
 
                     if (first)
                     {
-                        // 首次出现：opacity 250ms cubic-bezier(0.5, 0, 0.2, 1) 延迟 50ms
                         var fade = new DoubleAnimation(0, 1, AxolotlMotion.Ms(AxolotlMotion.NavSliderFadeMs))
                         {
                             EasingFunction = AxolotlMotion.NavSliderFadeEase,
@@ -440,25 +429,49 @@ namespace TsuruLauncher
                     return;
                 }
 
+                int token = ++_navSliderAnimToken;
                 NavSliderTranslate.Y = fromY;
                 _navSliderAnimating = true;
 
-                var move = new DoubleAnimation(fromY, 0, AxolotlMotion.Ms(AxolotlMotion.NavSliderMs))
+                // iOS 26 液态玻璃胶囊：欠阻尼弹簧位移 + 运动中轻微纵向拉伸/横向收窄（质心缩放，绝不触发布局）
+                const double springMs = 270;
+                var move = new DoubleAnimation(fromY, 0, AxolotlMotion.Ms(springMs))
                 {
-                    EasingFunction = AxolotlMotion.EaseInOut,
+                    EasingFunction = AxolotlMotion.LiquidSpringSnappy,
                 };
                 move.Completed += (s2, e2) =>
                 {
+                    if (_navSliderAnimToken != token) return;
                     NavSliderTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-                    NavSliderTranslate.Y = 0;      // 结束归位，不留 HoldEnd 残留
+                    NavSliderScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    NavSliderScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    NavSliderTranslate.Y = 0;
+                    NavSliderScale.ScaleX = 1.0;
+                    NavSliderScale.ScaleY = 1.0;
                     _navSliderAnimating = false;
                 };
                 NavSliderTranslate.BeginAnimation(TranslateTransform.YProperty, move);
 
+                double distFactor = Math.Clamp(Math.Abs(fromY) / 160.0, 0.35, 1.0);
+                double stretchY = 1.0 + 0.08 * distFactor;
+                double squashX = 1.0 - 0.05 * distFactor;
+
+                var sy = new DoubleAnimationUsingKeyFrames();
+                sy.KeyFrames.Add(new EasingDoubleKeyFrame(stretchY, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(95)), AxolotlMotion.EaseOut));
+                sy.KeyFrames.Add(new EasingDoubleKeyFrame(0.985, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(195)), AxolotlMotion.EaseInOut));
+                sy.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(springMs)), AxolotlMotion.EaseOut));
+
+                var sx = new DoubleAnimationUsingKeyFrames();
+                sx.KeyFrames.Add(new EasingDoubleKeyFrame(squashX, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(95)), AxolotlMotion.EaseOut));
+                sx.KeyFrames.Add(new EasingDoubleKeyFrame(1.015, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(195)), AxolotlMotion.EaseInOut));
+                sx.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(springMs)), AxolotlMotion.EaseOut));
+
+                NavSliderScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                NavSliderScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+
                 Utilities.Logger.LogInfo(
                     $"[MotionPerf] nav slider {(newY > prevY ? "down" : "up")} delta={newY - prevY:+0.#;-0.#}px " +
-                    $"from={fromY:+0.#;-0.#}px->0 {AxolotlMotion.NavSliderMs}ms cubic-bezier(0.4,0,0.2,1) " +
-                    $"symmetric=true stagger=0 scaleY=1 (was: BeginTime={AxolotlMotion.NavSliderStaggerMs}ms + ScaleY stretch)");
+                    $"from={fromY:+0.#;-0.#}px->0 {springMs}ms LiquidSpringSnappy stretchY={stretchY:0.##}");
             }
             catch (Exception ex)
             {
@@ -625,11 +638,9 @@ namespace TsuruLauncher
 
             if (RootFrame.Content is Views.ResourcesPage && TryGetResourcesViewModel(out var resources))
             {
-                if (_infoPanelFilter == null)
-                {
-                    _infoPanelFilter = new Controls.ResourcesFilterPanel();
+                _infoPanelFilter ??= new Controls.ResourcesFilterPanel();
+                if (!ReferenceEquals(InfoPanelResourcesFilterHost.Content, _infoPanelFilter))
                     InfoPanelResourcesFilterHost.Content = _infoPanelFilter;
-                }
 
                 if (!ReferenceEquals(_infoPanelFilter.DataContext, resources))
                     _infoPanelFilter.DataContext = resources;
@@ -668,12 +679,24 @@ namespace TsuruLauncher
 
         private void ShowPreloadNotification()
         {
+            // 启动预加载页正在展示时，不叠加右下角小进度胶囊
+            if (!_splashDismissed && StartupSplashOverlay?.Visibility == Visibility.Visible) return;
+
+            _preloadDismissTimer?.Stop();
+            PreloadNotifTitle.Text = "正在预加载资源...";
+            PreloadNotifIconText.Text = "\u231B";
+            PreloadNotifIconText.Foreground = Utilities.ThemeBrush.Accent;
+            PreloadNotifIcon.Background = Utilities.ThemeBrush.Get("AccentGlassMediumBrush", Utilities.ThemeBrush.AccentAlpha(36));
+            PreloadNotifProgress.Visibility = Visibility.Visible;
+
             PreloadNotification.Visibility = Visibility.Visible;
             PageTransition.Play(PreloadNotification, TransitionType.SlideUp);
         }
 
         private void UpdatePreloadNotification(int progress, string status)
         {
+            if (!_splashDismissed && StartupSplashOverlay?.Visibility == Visibility.Visible) return;
+
             if (PreloadNotification.Visibility != Visibility.Visible)
                 ShowPreloadNotification();
 
@@ -683,16 +706,19 @@ namespace TsuruLauncher
 
         private void ShowPreloadComplete()
         {
+            if (!_splashDismissed && StartupSplashOverlay?.Visibility == Visibility.Visible) return;
             PreloadNotifTitle.Text = "资源加载完成";
             PreloadNotifDetail.Text = "";
             PreloadNotifIconText.Text = "✓";
-            PreloadNotifIcon.Background = Utilities.ThemeBrush.Accent;
+            PreloadNotifIconText.Foreground = Utilities.ThemeBrush.AccentForeground;
+            PreloadNotifIcon.Background = Utilities.ThemeBrush.LiquidAccent;
             PreloadNotifProgress.Visibility = Visibility.Collapsed;
 
+            _preloadDismissTimer?.Stop();
             _preloadDismissTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(3) };
             _preloadDismissTimer.Tick += (s, e) =>
             {
-                _preloadDismissTimer.Stop();
+                _preloadDismissTimer?.Stop();
                 DismissPreloadNotification();
             };
             _preloadDismissTimer.Start();
@@ -763,47 +789,421 @@ namespace TsuruLauncher
 
         #endregion
 
-        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        #region 美西螈风启动预加载管线（首帧立显 + 异步错峰初始化，消除冷启动卡顿）
+
+        /// <summary>
+        /// 从多分辨率 .ico 中挑出最大帧（256x256）挂给启动页徽标，
+        /// 避免 WPF 默认取 32x32 帧放大后糊成一团。
+        /// </summary>
+        private void LoadHighResSplashLogo()
         {
-             // 动效预热：把首次导航里的 JIT / 首次分配成本提前付掉，
-             // 保证「第一次切页」的同步阻塞同样在 3ms 预算内（实测 3.1~3.6ms -> <3ms）。
-             PageTransition.WarmUp();
-
-             // Use the cached singleton so the home page keeps its state
-             RootFrame.Navigate(GetCachedPage("home", () => new Views.HomePage()));
-             RefreshNavigationVisibility();
-             UpdateTopBarNavigation();
-             ApplyInfoPanelState(true, animate: false);
-             ApplyShellPanels(visible: true, animate: false);
-             UpdateNavSlider(animate: false);
-             // 被动刷新：目标没变时 UpdateNavSlider 内部会直接返回，不会打断正在跑的胶囊动画
-             NavRailHost.SizeChanged += (s, e) => { if (!_navSliderAnimating) UpdateNavSlider(animate: false); };
-
-             if (DataContext is ViewModels.MainViewModel vm && vm.BackgroundImage == null)
-             {
-                 try { await vm.LoadBackgroundAsync(); } catch { }
-             }
-
-             // Self-check: confirm the window really renders with the themed brushes
-             Utilities.Logger.LogInfo(
-                 $"[Theme] window root={(RootGrid.Background as SolidColorBrush)?.Color} " +
-                 $"rail={(NavRailContainer.Background as SolidColorBrush)?.Color}");
-
-             // 动效诊断的环境事实：DPI 缩放 / 渲染档位（BitmapCache 是否发虚、每帧成本都和它有关）
-             try
-             {
-                 var dpi = VisualTreeHelper.GetDpi(this);
-                 Utilities.Logger.LogInfo(
-                     $"[MotionDbg] env dpi={dpi.DpiScaleX:0.##}x{dpi.DpiScaleY:0.##} " +
-                     $"renderTier={System.Windows.Media.RenderCapability.Tier >> 16} " +
-                     $"processRenderMode={System.Windows.Media.RenderOptions.ProcessRenderMode} " +
-                     $"clientArea={ActualWidth:0.#}x{ActualHeight:0.#} animations={PageTransition.AnimationsEnabled}");
-             }
-             catch { }
-
+            if (SplashLogoImage == null) return;
+            try
+            {
+                var uri = new Uri("pack://application:,,,/Assets/tsuru-icon.ico", UriKind.Absolute);
+                var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                    uri,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                var best = decoder.Frames
+                    .OrderByDescending(f => f.PixelWidth)
+                    .FirstOrDefault();
+                if (best != null)
+                {
+                    if (best.CanFreeze && !best.IsFrozen) best.Freeze();
+                    SplashLogoImage.Source = best;
+                }
+            }
+            catch { }
         }
 
-        private DateTime _lastActivatedRefresh = DateTime.MinValue;
+        private void StartSplashAmbientMotion()
+        {
+            if (!PageTransition.AnimationsEnabled) return;
+            try
+            {
+                var levitate = new DoubleAnimation(0, -8, TimeSpan.FromMilliseconds(1650))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                };
+                SplashLogoTranslate.BeginAnimation(TranslateTransform.YProperty, levitate);
+
+                var breathe = new DoubleAnimation(1.0, 1.032, TimeSpan.FromMilliseconds(2600))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                };
+                SplashWatermarkScale.BeginAnimation(ScaleTransform.ScaleXProperty, breathe);
+                SplashWatermarkScale.BeginAnimation(ScaleTransform.ScaleYProperty, breathe);
+            }
+            catch { }
+        }
+
+        private double _splashProgressMax;
+
+        private void SetSplashProgress(double fraction, string status)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                _ = Dispatcher.BeginInvoke(() => SetSplashProgress(fraction, status));
+                return;
+            }
+            try
+            {
+                double clamped = Math.Clamp(fraction, 0.05, 1.0);
+                // 进度条只进不退（并行回调乱序到达时保持丝滑单调递增）
+                if (clamped < _splashProgressMax) clamped = _splashProgressMax;
+                else _splashProgressMax = clamped;
+
+                if (SplashStatusText != null && !string.IsNullOrWhiteSpace(status))
+                    SplashStatusText.Text = status;
+                if (SplashPercentText != null)
+                    SplashPercentText.Text = $"{(int)Math.Round(clamped * 100)}%";
+                if (SplashProgressFill == null) return;
+
+                double targetW = clamped * 264.0;
+                if (!PageTransition.AnimationsEnabled)
+                {
+                    SplashProgressFill.BeginAnimation(FrameworkElement.WidthProperty, null);
+                    SplashProgressFill.Width = targetW;
+                    return;
+                }
+
+                var anim = new DoubleAnimation(targetW, AxolotlMotion.Ms(220))
+                {
+                    EasingFunction = AxolotlMotion.EaseOut
+                };
+                SplashProgressFill.BeginAnimation(FrameworkElement.WidthProperty, anim);
+            }
+            catch { }
+        }
+
+        private async Task PrewarmWebViewBoundedAsync(int timeoutMs)
+        {
+            try
+            {
+                await Task.WhenAny(
+                    Controls.SkinPreviewWeb.PrewarmAsync(WebViewPrewarmHost),
+                    Task.Delay(timeoutMs));
+            }
+            catch (Exception ex)
+            {
+                Utilities.Logger.LogError(ex, "Startup.PrewarmWebView");
+            }
+        }
+
+        private async Task RunSelfTestIfConfiguredAsync()
+        {
+            string? selfTest = Environment.GetEnvironmentVariable("TSURU_SELFTEST");
+            if (string.IsNullOrWhiteSpace(selfTest) || selfTest == "shotsplash") return;
+
+            if (_splashDoneTcs != null) await _splashDoneTcs.Task;
+
+            if (selfTest == "skinwarm")
+            {
+                await Task.Delay(400);
+                NavigateTo("skin");
+                return;
+            }
+
+            if (selfTest == "navsweep")
+            {
+                await Task.Delay(500);
+                foreach (var tag in new[] { "resources", "download", "skin", "lab", "settings", "home" })
+                {
+                    NavigateTo(tag);
+                    await Task.Delay(1800);
+                }
+                Utilities.Logger.LogInfo("[SelfTest] navsweep 完成");
+                return;
+            }
+
+            if (selfTest == "shotall")
+            {
+                string? dir = Environment.GetEnvironmentVariable("TSURU_SHOT_DIR");
+                if (string.IsNullOrWhiteSpace(dir))
+                    dir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "shots");
+                System.IO.Directory.CreateDirectory(dir);
+
+                await Task.Delay(500);
+                foreach (var tag in new[] { "home", "resources", "download", "skin", "lab", "settings" })
+                {
+                    NavigateTo(tag);
+                    await Task.Delay(1200);
+                    try { App.CaptureToPng(System.IO.Path.Combine(dir, tag + ".png")); }
+                    catch (Exception ex) { Utilities.Logger.LogError(ex, "SelfTest.Shot " + tag); }
+
+                    if (tag == "settings" && RootFrame.Content is Views.SettingsPage sp &&
+                        sp.Content is System.Windows.Controls.ScrollViewer sv)
+                    {
+                        sv.ScrollToVerticalOffset(340);
+                        await Task.Delay(300);
+                        try { App.CaptureToPng(System.IO.Path.Combine(dir, "settings-glass.png")); }
+                        catch (Exception ex) { Utilities.Logger.LogError(ex, "SelfTest.Shot settings-glass"); }
+                        sv.ScrollToVerticalOffset(0);
+                    }
+                }
+                Utilities.Logger.LogInfo($"[SelfTest] shotall 完成 -> {dir}");
+                if (Environment.GetEnvironmentVariable("TSURU_SCREENSHOT_EXIT") == "1")
+                    App.Current.Shutdown();
+                return;
+            }
+
+            if (selfTest == "shotdashboard")
+            {
+                string? dir = Environment.GetEnvironmentVariable("TSURU_SHOT_DIR");
+                if (string.IsNullOrWhiteSpace(dir))
+                    dir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "shots");
+                System.IO.Directory.CreateDirectory(dir);
+
+                await Task.Delay(400);
+                if (DataContext is ViewModels.MainViewModel dvm)
+                {
+                    NavigateTo("home");
+                    await Task.Delay(500);
+                    dvm.IsMinimalHome = false;
+                    dvm.IsHomeEditing = false;
+                    await Task.Delay(800);
+                    try { App.CaptureToPng(System.IO.Path.Combine(dir, "dashboard.png")); }
+                    catch (Exception ex) { Utilities.Logger.LogError(ex, "SelfTest.Shot dashboard"); }
+
+                    dvm.IsHomeEditing = true;
+                    await Task.Delay(700);
+                    try { App.CaptureToPng(System.IO.Path.Combine(dir, "dashboard-edit.png")); }
+                    catch (Exception ex) { Utilities.Logger.LogError(ex, "SelfTest.Shot dashboard-edit"); }
+
+                    dvm.IsHomeEditing = false;
+                }
+                Utilities.Logger.LogInfo($"[SelfTest] shotdashboard 完成 -> {dir}");
+                if (Environment.GetEnvironmentVariable("TSURU_SCREENSHOT_EXIT") == "1")
+                    App.Current.Shutdown();
+            }
+        }
+
+        private async Task DismissStartupSplashAsync()
+        {
+            if (_splashDismissed) return;
+            _splashDismissed = true;
+
+            try
+            {
+                if (StartupSplashOverlay == null) return;
+
+                // 停止常驻呼吸动画，确保关闭后零 GPU/CPU 占用
+                SplashLogoTranslate?.BeginAnimation(TranslateTransform.YProperty, null);
+                SplashWatermarkScale?.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                SplashWatermarkScale?.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+
+                if (!PageTransition.AnimationsEnabled)
+                {
+                    StartupSplashOverlay.Visibility = Visibility.Collapsed;
+                    StartupSplashOverlay.Opacity = 0;
+                    return;
+                }
+
+                var tcs = new TaskCompletionSource<bool>();
+                var dur = AxolotlMotion.Ms(320);
+
+                var fade = new DoubleAnimation(1.0, 0.0, dur)
+                {
+                    EasingFunction = AxolotlMotion.PageEnterMoveEase
+                };
+                fade.Completed += (_, __) =>
+                {
+                    StartupSplashOverlay.BeginAnimation(UIElement.OpacityProperty, null);
+                    SplashScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    SplashScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    StartupSplashOverlay.Opacity = 0;
+                    StartupSplashOverlay.Visibility = Visibility.Collapsed;
+                    tcs.TrySetResult(true);
+                };
+
+                var zoom = new DoubleAnimation(1.0, 1.045, dur)
+                {
+                    EasingFunction = AxolotlMotion.PageEnterMoveEase
+                };
+
+                StartupSplashOverlay.IsHitTestVisible = false;
+                SplashScale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
+                SplashScale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
+                StartupSplashOverlay.BeginAnimation(UIElement.OpacityProperty, fade);
+
+                await Task.WhenAny(tcs.Task, Task.Delay(450));
+                if (StartupSplashOverlay.Visibility != Visibility.Collapsed)
+                {
+                    StartupSplashOverlay.BeginAnimation(UIElement.OpacityProperty, null);
+                    StartupSplashOverlay.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch
+            {
+                if (StartupSplashOverlay != null)
+                    StartupSplashOverlay.Visibility = Visibility.Collapsed;
+            }
+            finally
+            {
+                _splashDoneTcs?.TrySetResult(true);
+            }
+        }
+
+        #endregion
+
+        private async Task WarmPageInSplashAsync(string key, Func<System.Windows.Controls.Page> factory, double progress, string status)
+        {
+            SetSplashProgress(progress, status);
+            var page = GetCachedPage(key, factory);
+            // 仅把纯 WPF 页面挂载到 RootFrame 完成首帧 Measure / Arrange / ControlTemplate 展开，
+            // 皮肤页含 Win32 HwndHost（WebView2 会穿透 WPF ZIndex），不挂载进 RootFrame，只完成构造+缓存+Chromium预热。
+            if (key != "skin")
+            {
+                RootFrame.Navigate(page);
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+            }
+            else
+            {
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+            }
+        }
+
+        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            _splashDoneTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var splashWatch = System.Diagnostics.Stopwatch.StartNew();
+
+            try
+            {
+                StartSplashAmbientMotion();
+                SetSplashProgress(0.10, "正在初始化液态玻璃材质与动效引擎...");
+
+                // 让出 1 帧渲染机会，确保美西螈风预加载页首帧立刻落屏（<60ms）
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+
+                // Stage 1 (15%): 动效 JIT 预热 + 外壳基线
+                PageTransition.WarmUp();
+                RefreshNavigationVisibility();
+                UpdateTopBarNavigation();
+                ApplyInfoPanelState(true, animate: false);
+                ApplyShellPanels(visible: true, animate: false);
+                UpdateNavSlider(animate: false);
+                NavRailHost.SizeChanged += (s, ev) => { if (!_navSliderAnimating) UpdateNavSlider(animate: false); };
+
+                SetSplashProgress(0.18, "正在并行加载壁纸、本地版本、在线资源与 3D 皮肤引擎...");
+
+                // Stage 2 (18% -> 62%): 所有重量级 I/O、网络缓存与 Chromium 进程在开屏内**并行**跑完！
+                if (DataContext is ViewModels.MainViewModel vm)
+                {
+                    int completedCore = 0;
+                    void MarkCoreDone(string doneMsg)
+                    {
+                        int n = System.Threading.Interlocked.Increment(ref completedCore);
+                        double pct = 0.18 + (n / 5.0) * 0.44;
+                        SetSplashProgress(pct, doneMsg);
+                    }
+
+                    var bgTask = vm.EnsureBackgroundReadyAsync().ContinueWith(_ => MarkCoreDone("柔焦壁纸就绪，继续预加载..."));
+                    var verTask = vm.LoadVersionsAsync().ContinueWith(_ => MarkCoreDone("本地游戏实例扫描完成..."));
+                    var javaTask = vm.RefreshJavaVersionAsync().ContinueWith(_ => MarkCoreDone("Java 运行环境检测完成..."));
+                    var netTask = vm.PreloadNetworkDuringSplashAsync(
+                        (p, taskName) =>
+                        {
+                            if (!string.IsNullOrWhiteSpace(taskName) && taskName != "Ready")
+                                SetSplashProgress(0.18 + p * 0.40, taskName + "...");
+                        },
+                        timeoutMs: 7500).ContinueWith(_ => MarkCoreDone("在线版本清单与热门资源缓存完成..."));
+                    var webTask = PrewarmWebViewBoundedAsync(4500).ContinueWith(_ => MarkCoreDone("3D 皮肤渲染引擎就绪..."));
+
+                    await Task.WhenAll(bgTask, verTask, javaTask, netTask, webTask);
+
+                    if (Environment.GetEnvironmentVariable("TSURU_SELFTEST") == "shotsplash")
+                    {
+                        SetSplashProgress(0.72, "正在预构建界面与视觉树...");
+                        await Task.Delay(260);
+                        string? sdir = Environment.GetEnvironmentVariable("TSURU_SHOT_DIR");
+                        if (string.IsNullOrWhiteSpace(sdir))
+                            sdir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "shots");
+                        System.IO.Directory.CreateDirectory(sdir);
+                        try { App.CaptureToPng(System.IO.Path.Combine(sdir, "splash.png")); }
+                        catch (Exception ex) { Utilities.Logger.LogError(ex, "SelfTest.Shot splash"); }
+                        Utilities.Logger.LogInfo($"[SelfTest] shotsplash 完成 -> {sdir}");
+                        if (Environment.GetEnvironmentVariable("TSURU_SCREENSHOT_EXIT") == "1")
+                        {
+                            App.Current.Shutdown();
+                            return;
+                        }
+                    }
+
+                    // Stage 3 (64% -> 96%): 在不透明开屏遮罩背后完成全 6 页构造 + 视觉树首帧布局展开，
+                    // 进主页后首次点任意选项卡都无需现解 XAML / 现建 ControlTemplate，零卡顿秒切！
+                    _warmingPagesInSplash = true;
+                    try
+                    {
+                        await WarmPageInSplashAsync("resources", () => new Views.ResourcesPage(), 0.68, "正在预热资源库页面...");
+                        _infoPanelFilter ??= new Controls.ResourcesFilterPanel();
+                        if (!ReferenceEquals(InfoPanelResourcesFilterHost.Content, _infoPanelFilter))
+                            InfoPanelResourcesFilterHost.Content = _infoPanelFilter;
+                        await WarmPageInSplashAsync("download", () => new Views.DownloadPage(), 0.76, "正在预热实例库与下载向导...");
+                        await WarmPageInSplashAsync("lab", () => new Views.LabPage(), 0.82, "正在预热实验室工具...");
+                        await WarmPageInSplashAsync("settings", () => new Views.SettingsPage(), 0.88, "正在预热设置中心...");
+                        await WarmPageInSplashAsync("skin", () => new Views.SkinPage(), 0.93, "正在预构建皮肤选择器...");
+
+                        // 最终回到首页并排布首帧
+                        vm.RefreshNews();
+                        await WarmPageInSplashAsync("home", () => new Views.HomePage(), 0.97, "正在整理首页与小组件网格...");
+                    }
+                    finally
+                    {
+                        _warmingPagesInSplash = false;
+                    }
+
+                    // 清理预热产生的导航历史，保证「后退」按钮保持干净不可点，并同步首页壳层状态
+                    while (RootFrame.CanGoBack) RootFrame.RemoveBackEntry();
+                    SyncNavRailSelection("home");
+                    UpdateTopBarNavigation();
+                    SyncInfoPanelPageContent();
+                    UpdatePillForCurrentPage();
+                    UpdateNavSlider(animate: false);
+
+                    // Stage 4 (100%): 等本轮所有绑定、图标与首帧渲染队列彻底落定再揭幕
+                    SetSplashProgress(1.0, "全部预加载完成");
+                    await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                    await Task.Delay(160);
+
+                    await DismissStartupSplashAsync();
+                }
+                else
+                {
+                    RootFrame.Navigate(GetCachedPage("home", () => new Views.HomePage()));
+                    await DismissStartupSplashAsync();
+                }
+
+                Utilities.Logger.LogInfo(
+                    $"[Startup] full preload & visual warm complete in {splashWatch.ElapsedMilliseconds}ms " +
+                    $"cachedPages={_pageCache.Count} root={(RootGrid.Background as SolidColorBrush)?.Color}");
+
+                try
+                {
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    Utilities.Logger.LogInfo(
+                        $"[MotionDbg] env dpi={dpi.DpiScaleX:0.##}x{dpi.DpiScaleY:0.##} " +
+                        $"renderTier={System.Windows.Media.RenderCapability.Tier >> 16} " +
+                        $"processRenderMode={System.Windows.Media.RenderOptions.ProcessRenderMode} " +
+                        $"clientArea={ActualWidth:0.#}x{ActualHeight:0.#} animations={PageTransition.AnimationsEnabled}");
+                }
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                _warmingPagesInSplash = false;
+                Utilities.Logger.LogError(ex, "MainWindow_Loaded");
+                await DismissStartupSplashAsync();
+            }
+        }
+
+        // 启动后 5 秒内不再重复触发 Activated 扫描（启动管线已扫描过）
+        private DateTime _lastActivatedRefresh = DateTime.Now;
 
         private async void MainWindow_Activated(object? sender, EventArgs e)
         {
@@ -822,12 +1222,69 @@ namespace TsuruLauncher
 
         private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
-            // 刷题覆盖层盖着的时候，别让快捷键把底下的页面切走（用户看不到，只会觉得莫名其妙）
+            // 刷题覆盖层盖着的时候，别让快捷键把底下的页面切走
             if (QuizOverlayHost != null && QuizOverlayHost.Visibility == Visibility.Visible) return;
 
-            if (e.Key == System.Windows.Input.Key.F12)
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            var mods = System.Windows.Input.Keyboard.Modifiers;
+
+            if (key == System.Windows.Input.Key.F12)
             {
                 NavigateTo("settings");
+                e.Handled = true;
+                return;
+            }
+
+            if (key == System.Windows.Input.Key.Escape && _accountPanelExpanded)
+            {
+                ApplyAccountPanel(false, animate: true);
+                e.Handled = true;
+                return;
+            }
+
+            // 正在文本框输入时不劫持 Alt/Ctrl 导航键
+            bool typing = System.Windows.Input.Keyboard.FocusedElement is
+                System.Windows.Controls.Primitives.TextBoxBase or System.Windows.Controls.PasswordBox;
+
+            if (mods == System.Windows.Input.ModifierKeys.Alt && !typing)
+            {
+                if (key == System.Windows.Input.Key.Left && RootFrame.CanGoBack)
+                {
+                    BackButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (key == System.Windows.Input.Key.Right && RootFrame.CanGoForward)
+                {
+                    ForwardButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            if (mods == System.Windows.Input.ModifierKeys.Control && !typing)
+            {
+                string? target = key switch
+                {
+                    System.Windows.Input.Key.D1 => "home",
+                    System.Windows.Input.Key.D2 => "resources",
+                    System.Windows.Input.Key.D3 => "download",
+                    System.Windows.Input.Key.D4 => "skin",
+                    System.Windows.Input.Key.D5 => "lab",
+                    System.Windows.Input.Key.D6 => "settings",
+                    _ => null
+                };
+                if (target != null)
+                {
+                    NavigateTo(target);
+                    e.Handled = true;
+                    return;
+                }
+                if (key == System.Windows.Input.Key.B)
+                {
+                    ApplyInfoPanelState(!_infoPanelExpanded, animate: true);
+                    e.Handled = true;
+                }
             }
         }
 
@@ -840,6 +1297,14 @@ namespace TsuruLauncher
 
         private void RootFrame_Navigated(object sender, System.Windows.Navigation.NavigationEventArgs e)
         {
+            // 开屏静默预热阶段：只做首帧视觉树展开与模板实例化，跳过进场动画与壳层刷新，确保结束后回位无痕
+            if (_warmingPagesInSplash)
+            {
+                if (RootFrame.Content is Page warmPage)
+                    PageTransition.SettleElement(warmPage);
+                return;
+            }
+
             // 导航**真正完成**后再刷新胶囊（放在 SyncNavRailSelection 里太早：
             // 那时 RootFrame.Content 还是旧页，拿到的是上一页的状态）。
             UpdatePillForCurrentPage();
@@ -874,7 +1339,7 @@ namespace TsuruLauncher
                     // 布局，HwndHost 才会跟着一起滑。两边都做会变成双倍位移。
                     PageTransition.PlayPageEnter(page, enterIsForward,
                         page is Views.SkinPage ? 0 : (double?)null);
-                    if (page is Views.SkinPage skinPage) skinPage.PlayLayoutSlideIn();
+                    if (page is Views.SkinPage skinPage) skinPage.PlayLayoutSlideIn(enterIsForward);
                     PageTransition.PlayHostOverlapFade(PageTransitionHost);
                 }
 
@@ -970,7 +1435,7 @@ namespace TsuruLauncher
         {
             if (!Dispatcher.CheckAccess())
             {
-                Dispatcher.Invoke(new Action(GoHomeFromNotification));
+                Dispatcher.BeginInvoke(new Action(GoHomeFromNotification));
                 return;
             }
             NavigateTo("home");
@@ -1183,6 +1648,24 @@ namespace TsuruLauncher
             InfoPanelEdgeStrip.Visibility = edgeActive ? Visibility.Visible : Visibility.Collapsed;
 
             VerifyInfoPanelHandleOnTop();
+            UpdateFrameCornerRadius();
+        }
+
+        /// <summary>
+        /// 美西螈（Axolotl）无缝内嵌画布倒圆策略：
+        /// 中央内容画布只对紧邻左右外框的那一侧保留 20px 内嵌顶圆角与 1px 折角线；
+        /// 左导航或右栏收起贴到窗口边缘时自动平齐，绝不留下多余缝隙或悬空圆角。
+        /// </summary>
+        private void UpdateFrameCornerRadius()
+        {
+            if (FrameContainer == null) return;
+            bool leftVisible = !IsGlobalOverlayActive;
+            bool rightVisible = _infoPanelExpanded && !(IsGlobalOverlayActive && !InfoPanelKeptInOverlay);
+
+            double tl = leftVisible ? 20 : 0;
+            double tr = rightVisible ? 20 : 0;
+            FrameContainer.CornerRadius = new CornerRadius(tl, tr, 0, 0);
+            FrameContainer.BorderThickness = new Thickness(leftVisible ? 1 : 0, 1, rightVisible ? 1 : 0, 0);
         }
 
         /// <summary>
@@ -1629,9 +2112,8 @@ namespace TsuruLauncher
         private readonly record struct AccountPromptField(string Label, string Initial, bool IsPassword);
 
         /// <summary>
-        /// 极简输入对话框（离线账号 1 个字段 / 外置登录 3 个字段）。
-        /// 与首页账号浮层用的是同一套形态；颜色全部走 <see cref="Utilities.ThemeBrush"/>
-        /// （跟随主题与强调色，不写死色值）。
+        /// iOS 26 液态玻璃输入对话框（离线账号 1 个字段 / 外置登录 3 个字段）。
+        /// 支持回车提交、Esc 取消、弹簧弹入、无边框毛玻璃镜面光带。
         /// </summary>
         private bool ShowAccountPrompt(string title, AccountPromptField[] fields, out string[] values)
         {
@@ -1639,28 +2121,66 @@ namespace TsuruLauncher
             Utilities.Logger.LogInfo($"[Account] 输入对话框 title={title} fields={fields.Length}");
             if (fields == null || fields.Length == 0) return false;
 
-            var card = (Application.Current?.TryFindResource("SurfaceFloatingBrush") as SolidColorBrush)
-                       ?? new SolidColorBrush(Color.FromRgb(0x1A, 0x22, 0x1E));
-            var inputBg = (Application.Current?.TryFindResource("SurfaceInputBrush") as SolidColorBrush)
-                          ?? new SolidColorBrush(Color.FromRgb(0x0C, 0x11, 0x0F));
-            var border = (Application.Current?.TryFindResource("GlassBorderBrush") as SolidColorBrush)
-                         ?? new SolidColorBrush(Colors.Gray);
-            var text = Utilities.ThemeBrush.TextPrimary;
+            var surfaceBg = Utilities.ThemeBrush.Floating;
+            var inputBg = Utilities.ThemeBrush.Get("SurfaceInputBrush", Utilities.ThemeBrush.Surface2);
+            var rimBrush = Utilities.ThemeBrush.Get("LiquidPillBorderBrush", Utilities.ThemeBrush.Border);
+            var borderBrush = Utilities.ThemeBrush.Border;
+            var sheenBrush = Utilities.ThemeBrush.Get("LiquidTopSheenBrush", Brushes.Transparent);
+            var textPrimary = Utilities.ThemeBrush.TextPrimary;
+            var textSecondary = Utilities.ThemeBrush.TextSecondary;
 
             var dlg = new Window
             {
                 Title = title,
                 SizeToContent = SizeToContent.Height,
-                Width = 400,
+                Width = 432,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = Window.GetWindow(this),
-                Background = card,
+                Background = Brushes.Transparent,
                 ResizeMode = ResizeMode.NoResize,
-                WindowStyle = WindowStyle.SingleBorderWindow,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
             };
+            System.Windows.Documents.TextElement.SetForeground(dlg, textPrimary);
             System.Windows.Automation.AutomationProperties.SetName(dlg, title);
 
-            var root = new StackPanel { Margin = new Thickness(22) };
+            var shell = new Border
+            {
+                Background = surfaceBg,
+                BorderBrush = rimBrush,
+                BorderThickness = new Thickness(1.2),
+                CornerRadius = new CornerRadius(22),
+                ClipToBounds = true,
+                Margin = new Thickness(12),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+            };
+            var shellScale = new ScaleTransform(0.93, 0.93);
+            var shellSlide = new TranslateTransform(0, 12);
+            var tg = new TransformGroup();
+            tg.Children.Add(shellScale);
+            tg.Children.Add(shellSlide);
+            shell.RenderTransform = tg;
+            shell.Opacity = 0;
+
+            var hostGrid = new Grid();
+            hostGrid.Children.Add(new Border
+            {
+                Height = 32,
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false,
+                Background = sheenBrush,
+            });
+
+            var root = new StackPanel { Margin = new Thickness(24, 22, 24, 20) };
+            root.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = title,
+                Foreground = textPrimary,
+                FontSize = 16.5,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 14),
+            });
+
             var inputs = new List<System.Windows.Controls.Control>();
 
             foreach (var f in fields)
@@ -1668,46 +2188,121 @@ namespace TsuruLauncher
                 root.Children.Add(new System.Windows.Controls.TextBlock
                 {
                     Text = f.Label,
-                    Foreground = Utilities.ThemeBrush.TextTertiary,
+                    Foreground = textSecondary,
                     FontSize = 12,
-                    Margin = new Thickness(0, 0, 0, 6),
+                    Margin = new Thickness(2, 0, 0, 5),
                 });
 
                 System.Windows.Controls.Control input;
                 if (f.IsPassword)
                 {
-                    input = new System.Windows.Controls.PasswordBox { Password = f.Initial, FontSize = 13, Padding = new Thickness(10, 7, 10, 7), Foreground = text, BorderBrush = border, Background = inputBg };
+                    input = new System.Windows.Controls.PasswordBox
+                    {
+                        Password = f.Initial,
+                        FontSize = 13,
+                        Padding = new Thickness(11, 8, 11, 8),
+                        Foreground = textPrimary,
+                        BorderBrush = borderBrush,
+                        Background = inputBg,
+                    };
                 }
                 else
                 {
-                    input = new System.Windows.Controls.TextBox { Text = f.Initial, FontSize = 13, Padding = new Thickness(10, 7, 10, 7), Foreground = text, BorderBrush = border, Background = inputBg, CaretBrush = Utilities.ThemeBrush.Accent };
+                    input = new System.Windows.Controls.TextBox
+                    {
+                        Text = f.Initial,
+                        FontSize = 13,
+                        Padding = new Thickness(11, 8, 11, 8),
+                        Foreground = textPrimary,
+                        BorderBrush = borderBrush,
+                        Background = inputBg,
+                        CaretBrush = Utilities.ThemeBrush.Accent,
+                    };
                 }
 
-                input.Margin = new Thickness(0, 0, 0, 14);
+                input.Margin = new Thickness(0, 0, 0, 13);
                 inputs.Add(input);
                 root.Children.Add(input);
             }
 
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var cancel = new System.Windows.Controls.Button { Content = "取消", Padding = new Thickness(20, 7, 20, 7), Margin = new Thickness(0, 0, 8, 0), Cursor = System.Windows.Input.Cursors.Hand };
-            var ok = new System.Windows.Controls.Button
+            System.Windows.Controls.Button MakePillButton(string label, Brush bg, Brush fg, bool primary)
             {
-                Content = "确定",
-                Padding = new Thickness(22, 7, 22, 7),
-                Cursor = System.Windows.Input.Cursors.Hand,
-                Background = Utilities.ThemeBrush.Accent,
-                Foreground = Utilities.ThemeBrush.AccentForeground,
-                BorderThickness = new Thickness(0),
-                FontWeight = FontWeights.SemiBold,
+                var btn = new System.Windows.Controls.Button
+                {
+                    Content = label,
+                    Height = 36,
+                    Padding = new Thickness(22, 0, 22, 0),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    Background = bg,
+                    Foreground = fg,
+                    BorderBrush = primary ? Brushes.Transparent : borderBrush,
+                    BorderThickness = primary ? new Thickness(0) : new Thickness(1),
+                    FontSize = 13,
+                    FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
+                };
+                var tpl = new ControlTemplate(typeof(System.Windows.Controls.Button));
+                var bd = new FrameworkElementFactory(typeof(Border));
+                bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(18));
+                bd.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                bd.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                bd.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                bd.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+                var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+                cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+                cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+                bd.AppendChild(cp);
+                tpl.VisualTree = bd;
+                btn.Template = tpl;
+                return btn;
+            }
+
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 6, 0, 0),
             };
+            var cancel = MakePillButton("取消", Utilities.ThemeBrush.Surface3, textPrimary, false);
+            cancel.Margin = new Thickness(0, 0, 10, 0);
+            var ok = MakePillButton("确定", Utilities.ThemeBrush.LiquidAccent, Utilities.ThemeBrush.AccentForeground, true);
+
             cancel.Click += (_, __) => { dlg.DialogResult = false; };
             ok.Click += (_, __) => { dlg.DialogResult = true; };
             buttons.Children.Add(cancel);
             buttons.Children.Add(ok);
             root.Children.Add(buttons);
 
-            dlg.Content = root;
-            dlg.Loaded += (_, __) => { if (inputs.Count > 0) inputs[0].Focus(); };
+            hostGrid.Children.Add(root);
+            shell.Child = hostGrid;
+            dlg.Content = shell;
+
+            dlg.KeyDown += (_, ke) =>
+            {
+                if (ke.Key == System.Windows.Input.Key.Escape) { dlg.DialogResult = false; ke.Handled = true; }
+                else if (ke.Key == System.Windows.Input.Key.Enter) { dlg.DialogResult = true; ke.Handled = true; }
+            };
+            dlg.MouseLeftButtonDown += (_, me) =>
+            {
+                if (me.ChangedButton == System.Windows.Input.MouseButton.Left &&
+                    (me.Source is Window || me.Source is Grid || me.Source is Border))
+                {
+                    try { dlg.DragMove(); } catch { }
+                }
+            };
+            dlg.Loaded += (_, __) =>
+            {
+                var dur = TimeSpan.FromMilliseconds(260);
+                shellScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.93, 1.0, dur) { EasingFunction = AxolotlMotion.LiquidSpringSnappy });
+                shellScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.93, 1.0, dur) { EasingFunction = AxolotlMotion.LiquidSpringSnappy });
+                shellSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, dur) { EasingFunction = AxolotlMotion.LiquidSpringSnappy });
+                shell.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170)) { EasingFunction = AxolotlMotion.EaseOut });
+
+                if (inputs.Count > 0)
+                {
+                    inputs[0].Focus();
+                    if (inputs[0] is System.Windows.Controls.TextBox tb) tb.SelectAll();
+                }
+            };
 
             if (dlg.ShowDialog() != true) return false;
 

@@ -431,7 +431,7 @@ namespace TsuruLauncher.Views
         private string GetContentPath(string key)
         {
             string path = (string.IsNullOrEmpty(_version.GameDir) ? _version.RootPath : _version.GameDir);
-            string text = null;
+            string? text = null;
             (string, string, string, string)[] contentCategories = ContentCategories;
             for (int i = 0; i < contentCategories.Length; i++)
             {
@@ -451,7 +451,7 @@ namespace TsuruLauncher.Views
     
         private static Brush Themed(string key, Color fallback)
         {
-            Brush brush = ((Application.Current == null) ? null : (Application.Current.TryFindResource(key) as Brush));
+            Brush? brush = ((Application.Current == null) ? null : (Application.Current.TryFindResource(key) as Brush));
             return brush ?? new SolidColorBrush(fallback);
         }
     
@@ -1129,7 +1129,8 @@ namespace TsuruLauncher.Views
             {
                 if (!File.Exists(path))
                 {
-                    OpenFolder(Path.GetDirectoryName(path));
+                    string? parentDir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(parentDir)) OpenFolder(parentDir);
                     return;
                 }
                 Process.Start(new ProcessStartInfo(path)
@@ -1253,7 +1254,7 @@ namespace TsuruLauncher.Views
             VersionSettings? settings = _settings;
             if (settings != null && settings.MemoryMode == MemoryAllocation.Custom)
             {
-                selectedIndex = (string.IsNullOrEmpty(_settings.JavaPath) ? 1 : 2);
+                selectedIndex = (string.IsNullOrEmpty(settings.JavaPath) ? 1 : 2);
             }
             _javaCombo = CreateComboBox(new string[3] { "跟随全局设置", "智能匹配 (Auto)", "自定义..." }, selectedIndex);
             _javaCombo.SelectionChanged += JavaCombo_SelectionChanged;
@@ -1967,7 +1968,7 @@ namespace TsuruLauncher.Views
         SaveVersionSettings();
         if (Application.Current.MainWindow is MainWindow { DataContext: MainViewModel dataContext })
         {
-            GameInstance gameInstance = dataContext.GameVersions.FirstOrDefault((GameInstance v) => v.Id == _version.Id);
+            GameInstance? gameInstance = dataContext.GameVersions.FirstOrDefault((GameInstance v) => v.Id == _version.Id);
             if (gameInstance != null)
             {
                 dataContext.SelectedVersion = gameInstance;
@@ -1998,19 +1999,7 @@ namespace TsuruLauncher.Views
                 }
             });
             iOS26Dialog.Show("版本已删除", "成功", DialogIcon.Info, DialogButtons.OK);
-            Window mainWindow = Application.Current.MainWindow;
-            MainViewModel vm = default(MainViewModel);
-            int num;
-            if (mainWindow is MainWindow { DataContext: var dataContext })
-            {
-                vm = dataContext as MainViewModel;
-                num = ((vm != null) ? 1 : 0);
-            }
-            else
-            {
-                num = 0;
-            }
-            if (num != 0)
+            if (Application.Current.MainWindow is MainWindow { DataContext: MainViewModel vm })
             {
                 await vm.LoadVersionsAsync();
             }

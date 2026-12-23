@@ -145,10 +145,10 @@
                                     <!-- ⚠ 悬停/按下高亮：叠加层动画（原来 Setter 改 Background/BorderBrush 是硬切）。
                                          负 Margin 让高亮层铺满 Padding 区域。 -->
                                     <Border x:Name="hoverBorder" CornerRadius="14" Margin="-16,-14"
-                                            Background="#25FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1"
+                                            Background="{DynamicResource GlassHoverBrush}" BorderBrush="{DynamicResource GlassBorderHoverBrush}" BorderThickness="1"
                                             Opacity="0" IsHitTestVisible="False"/>
                                     <Border x:Name="pressBorder" CornerRadius="14" Margin="-16,-14"
-                                            Background="#10FFFFFF"
+                                            Background="{DynamicResource GlassLightBrush}"
                                             Opacity="0" IsHitTestVisible="False"/>
 
                                     <StackPanel>

@@ -23,7 +23,9 @@ namespace TsuruLauncher.Services
 
         public void AddAccount(Account account)
         {
-            var existing = Accounts.FirstOrDefault(a => a.Uuid == account.Uuid);
+            var existing = !string.IsNullOrWhiteSpace(account.Uuid)
+                ? Accounts.FirstOrDefault(a => string.Equals(a.Uuid, account.Uuid, StringComparison.OrdinalIgnoreCase))
+                : Accounts.FirstOrDefault(a => a.Type == account.Type && string.Equals(a.Username, account.Username, StringComparison.OrdinalIgnoreCase));
             if (existing != null)
             {
                 Accounts.Remove(existing);

@@ -80,7 +80,15 @@ namespace TsuruLauncher.Services.Animation
         public static readonly IEasingFunction StepOutEase = Freeze(new CubicBezierEase(0.4, 0.0, 1.0, 1.0));
         public static readonly IEasingFunction StepInEase = Freeze(new CubicBezierEase(0.0, 0.0, 0.2, 1.0));
 
-        private static IEasingFunction Freeze(CubicBezierEase ease)
+        // ── iOS 26 Liquid Glass 物理弹簧曲线（冻结实例，全帧率零分配）──
+        /// <summary>iOS 26 标准液态弹簧：轻微物理阻尼回弹，用于页面转场、面板展开。</summary>
+        public static readonly IEasingFunction LiquidSpring = Freeze(new SpringEase(0.82, 11.2));
+        /// <summary>iOS 26 清脆弹性弹簧：用于胶囊滑动、按钮回弹、标签切换。</summary>
+        public static readonly IEasingFunction LiquidSpringSnappy = Freeze(new SpringEase(0.73, 13.0));
+        /// <summary>iOS 26 果冻过冲弹簧：用于弹窗、悬浮岛、皮肤弹入。</summary>
+        public static readonly IEasingFunction LiquidSpringBouncy = Freeze(new SpringEase(0.66, 10.6));
+
+        private static IEasingFunction Freeze(EasingFunctionBase ease)
         {
             ease.Freeze();
             return ease;
@@ -102,34 +110,19 @@ namespace TsuruLauncher.Services.Animation
         /// <summary>translateY(30px) / translateY(-30px)。</summary>
         public const double SlideOffsetPx = 30;
 
-        // ── 页面切换：**按 Axolotl 原版迁移**（global.scss:330-352）──────────
-        //
-        // Axolotl 的页面切换只有透明度，源码是：
-        //   .page-slide-enter-active { transition: opacity 0.18s ease; }
-        //   .page-slide-enter-from   { opacity: 0; }
-        //   .page-slide-leave-active { transition: opacity 0.12s ease; }
-        //
-        // 它**故意不给这一层加 transform**，源码注释写得很清楚：
-        //   "A translateY on this layer makes `position: sticky` resolve against
-        //    the layer instead of the scrollport, so the toolbar ... can stick in
-        //    the wrong place"
-        // 那个 translateY(30px) 属于另一套 `.slide-*`，用在内层内容/列表上，
-        // **不是页面切换**。
-        //
-        // 之前 Tsuru 把两套混在了一起（opacity 220ms + translateY 56px + scale 0.985），
-        // 于是皮肤页的角色（WebView2 / HwndHost 独立原生窗口）跟不动 WPF 变换 ——
-        // 表现为「页面滑、角色瞬间跳」，也就是用户看到的硬切和偏移。
-        // 现在回到原版：纯 180ms 淡入，全应用所有页面完全一致。
-        /// <summary>新页 opacity 0 -> 1 时长（Axolotl <c>opacity 0.18s</c>）。</summary>
-        public const double PageEnterFadeMs = 220;
-        /// <summary>页面级位移：Axolotl 原版**没有**，固定为 0。</summary>
-        public const double PageEnterSlidePx = 56;
-        /// <summary>位移时长（位移为 0，保留常量供内层内容复用）。</summary>
-        public const double PageEnterSlideMs = 280;
-        /// <summary>页面级缩放：Axolotl 原版**没有**，固定为 1.0（恒等）。</summary>
+        // ── 页面切换（iOS 26 Liquid Glass 流体转场）──────────
+        // 统一干净的淡入 + 24px 轻盈上浮（皮肤页自动置 0 避免 WebView2 HwndHost 错位），
+        // 兼顾视觉丝滑度与零掉帧。
+        /// <summary>新页 opacity 0 -> 1 时长（200ms）。</summary>
+        public const double PageEnterFadeMs = 200;
+        /// <summary>页面级轻盈位移（24px，流畅不突兀）。</summary>
+        public const double PageEnterSlidePx = 24;
+        /// <summary>位移时长（260ms）。</summary>
+        public const double PageEnterSlideMs = 260;
+        /// <summary>页面级微缩放起点（由安全宿主承担）。</summary>
         public const double PageEnterScaleFrom = 0.985;
-        /// <summary>缩放时长（缩放为恒等，保留常量）。</summary>
-        public const double PageEnterScaleMs = 280;
+        /// <summary>缩放时长。</summary>
+        public const double PageEnterScaleMs = 260;
 
         // ── 列表 stagger（Settings.vue:395 / 766-791）──
         /// <summary>

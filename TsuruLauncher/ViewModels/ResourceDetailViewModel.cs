@@ -615,7 +615,7 @@ namespace TsuruLauncher.ViewModels
 
             Resource.SelectedVersion = best;
             SelectedVersionItem = best;
-            ShowDependencyInfo(best);
+            if (best != null) ShowDependencyInfo(best);
         }
 
         [RelayCommand]
@@ -905,7 +905,7 @@ namespace TsuruLauncher.ViewModels
             if (Resource == null) return;
             var mainVM = ((App)Application.Current).MainWindow.DataContext as MainViewModel;
             var gamePath = mainVM?.ConfigService.Settings.GamePath ?? ".minecraft";
-            string targetDir = mainVM?.SelectedVersion?.GameDir;
+            string? targetDir = mainVM?.SelectedVersion?.GameDir;
             if (string.IsNullOrEmpty(targetDir)) targetDir = gamePath;
             string dir = GetDestinationDirectory(targetDir);
             InstallPathDisplay = Path.Combine(dir, Resource.SelectedVersion?.FileName ?? "{未选择版本}");

@@ -857,48 +857,58 @@ namespace TsuruLauncher.ViewModels
                         return;
                     }
 
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    if (Application.Current?.Dispatcher != null)
                     {
-                        IsSearchEmpty = true;
-                        RebuildPager();
-                    });
+                        await Application.Current.Dispatcher.InvokeAsync(() =>
+                        {
+                            IsSearchEmpty = true;
+                            RebuildPager();
+                        });
+                    }
                     return;
                 }
 
                 await PreloadImagesAsync(results, ct);
 
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                if (Application.Current?.Dispatcher != null)
                 {
-                    foreach (var item in results)
+                    await Application.Current.Dispatcher.InvokeAsync(() =>
                     {
-                        SearchResults.Add(item);
-                        SearchRows.Add(new ResourceRowItem(item));
-                    }
-                    HasSearchResults = true;
-                    RebuildPager();
-                });
+                        foreach (var item in results)
+                        {
+                            SearchResults.Add(item);
+                            SearchRows.Add(new ResourceRowItem(item));
+                        }
+                        HasSearchResults = true;
+                        RebuildPager();
+                    });
+                }
             }
             catch (OperationCanceledException) { }
             catch (System.Exception ex)
             {
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                if (Application.Current?.Dispatcher != null)
                 {
-                    IsSearchEmpty = true;
-                    RebuildPager();
-                    if (ex is CurseForgeException)
+                    await Application.Current.Dispatcher.InvokeAsync(() =>
                     {
-                        SourceNotice = ex.Message;
-                        iOS26Dialog.Show(ex.Message, "CurseForge", DialogIcon.Warning);
-                    }
-                    else
-                    {
-                        iOS26Dialog.Show($"搜索失败: {ex.Message}", "错误", DialogIcon.Error);
-                    }
-                });
+                        IsSearchEmpty = true;
+                        RebuildPager();
+                        if (ex is CurseForgeException)
+                        {
+                            SourceNotice = ex.Message;
+                            iOS26Dialog.Show(ex.Message, "CurseForge", DialogIcon.Warning);
+                        }
+                        else
+                        {
+                            iOS26Dialog.Show($"搜索失败: {ex.Message}", "错误", DialogIcon.Error);
+                        }
+                    });
+                }
             }
             finally
             {
-                await Application.Current.Dispatcher.InvokeAsync(() => IsBusy = false);
+                if (Application.Current?.Dispatcher != null)
+                    await Application.Current.Dispatcher.InvokeAsync(() => IsBusy = false);
             }
         }
 
@@ -913,7 +923,7 @@ namespace TsuruLauncher.ViewModels
         private void GoBack()
         {
             IsFullPageView = false;
-            var mainVM = Application.Current.MainWindow.DataContext as MainViewModel;
+            var mainVM = Application.Current?.MainWindow?.DataContext as MainViewModel;
             if (mainVM != null) mainVM.IsGlobalResourcesOverlayActive = false;
 
             SearchQuery = "";
@@ -989,7 +999,7 @@ namespace TsuruLauncher.ViewModels
                         progress, status);
 
                     // Make the new version visible in the launcher immediately
-                    var mainVM = Application.Current.MainWindow.DataContext as MainViewModel;
+                    var mainVM = Application.Current?.MainWindow?.DataContext as MainViewModel;
                     if (mainVM != null) await mainVM.LoadVersionsAsync();
 
                     iOS26Dialog.Show("整合包导入成功！", "成功", DialogIcon.Success);
@@ -1072,12 +1082,12 @@ namespace TsuruLauncher.ViewModels
                 return;
             }
 
-            var mainVM = Application.Current.MainWindow.DataContext as MainViewModel;
+            var mainVM = Application.Current?.MainWindow?.DataContext as MainViewModel;
             string gamePath = mainVM?.ConfigService.Settings.GamePath ?? ".minecraft";
 
             // Let the user pick the target version (or cancel)
             var pickResult = ModInstallPicker.Show(
-                Application.Current.MainWindow,
+                Application.Current?.MainWindow,
                 mainVM?.GameVersions?.ToList() ?? new List<GameInstance>(),
                 mainVM?.SelectedVersion,
                 LocalMods.Count == 1 ? LocalMods[0].FileName : $"{LocalMods.Count} 个文件");
@@ -1164,9 +1174,9 @@ namespace TsuruLauncher.ViewModels
         private void LoadInstalledMods()
         {
             InstalledMods.Clear();
-            var mainVM = Application.Current.MainWindow.DataContext as MainViewModel;
+            var mainVM = Application.Current?.MainWindow?.DataContext as MainViewModel;
             string gamePath = mainVM?.ConfigService.Settings.GamePath ?? ".minecraft";
-            string targetDir = mainVM?.SelectedVersion?.GameDir;
+            string? targetDir = mainVM?.SelectedVersion?.GameDir;
             if (string.IsNullOrEmpty(targetDir)) targetDir = gamePath;
             string modsDir = Path.Combine(targetDir, "mods");
 
@@ -1189,9 +1199,9 @@ namespace TsuruLauncher.ViewModels
             if (iOS26Dialog.Show($"确定要删除已安装的 {fileName} 吗？", "确认删除", DialogIcon.Warning, DialogButtons.YesNo) != true)
                 return;
 
-            var mainVM = Application.Current.MainWindow.DataContext as MainViewModel;
+            var mainVM = Application.Current?.MainWindow?.DataContext as MainViewModel;
             string gamePath = mainVM?.ConfigService.Settings.GamePath ?? ".minecraft";
-            string targetDir = mainVM?.SelectedVersion?.GameDir;
+            string? targetDir = mainVM?.SelectedVersion?.GameDir;
             if (string.IsNullOrEmpty(targetDir)) targetDir = gamePath;
             string modsDir = Path.Combine(targetDir, "mods");
             string filePath = Path.Combine(modsDir, fileName);
@@ -1216,7 +1226,7 @@ namespace TsuruLauncher.ViewModels
         {
             if (project == null) return;
 
-            var mainVM = Application.Current.MainWindow.DataContext as MainViewModel;
+            var mainVM = Application.Current?.MainWindow?.DataContext as MainViewModel;
             string? gameVersion = mainVM?.SelectedVersion?.Id;
             if (!string.IsNullOrEmpty(gameVersion) && gameVersion.Contains(" "))
                 gameVersion = gameVersion.Split(' ')[0];
@@ -1227,12 +1237,38 @@ namespace TsuruLauncher.ViewModels
             NavigationService?.Navigate(detailPage);
         }
 
-        public static async Task PreloadDetailAsync(string projectId, Models.Ecosystem.ProjectPlatform platform = Models.Ecosystem.ProjectPlatform.Modrinth)
+        private const int MaxPreloadEntries = 80;
+
+        public static Task PreloadDetailAsync(string projectId, Models.Ecosystem.ProjectPlatform platform = Models.Ecosystem.ProjectPlatform.Modrinth)
         {
-            if (_preloadCache.ContainsKey(projectId)) return;
+            if (string.IsNullOrEmpty(projectId)) return Task.CompletedTask;
+
+            // 缓存上限控制，避免长时间浏览导致内存无限增长
+            if (_preloadCache.Count >= MaxPreloadEntries)
+            {
+                foreach (var k in _preloadCache.Keys.Take(20).ToList())
+                    _preloadCache.TryRemove(k, out _);
+            }
+
+            if (_preloadCache.TryGetValue(projectId, out var existing))
+            {
+                // 如果之前的预加载任务已失败或返回空，清掉后允许重新请求
+                if (!existing.IsFaulted && !existing.IsCanceled && !(existing.IsCompletedSuccessfully && existing.Result == null))
+                    return existing;
+                _preloadCache.TryRemove(projectId, out _);
+            }
 
             var service = new ContentSourceService { Platform = platform };
-            _preloadCache.TryAdd(projectId, service.GetProjectDetailAsync(projectId, platform));
+            var task = service.GetProjectDetailAsync(projectId, platform);
+            _preloadCache[projectId] = task;
+
+            _ = task.ContinueWith(t =>
+            {
+                if (t.IsFaulted || t.IsCanceled || (t.IsCompletedSuccessfully && t.Result == null))
+                    _preloadCache.TryRemove(projectId, out _);
+            }, TaskScheduler.Default);
+
+            return task;
         }
 
         public static ResourceDetail? GetPreloadedDetail(string projectId)
@@ -1252,6 +1288,7 @@ namespace TsuruLauncher.ViewModels
                 }
                 catch
                 {
+                    _preloadCache.TryRemove(projectId, out _);
                     return null;
                 }
             }
@@ -1262,6 +1299,7 @@ namespace TsuruLauncher.ViewModels
         {
             get
             {
+                if (Application.Current == null) return null;
                 foreach (var page in Application.Current.Windows.OfType<Window>())
                 {
                     if (page is MainWindow mw)

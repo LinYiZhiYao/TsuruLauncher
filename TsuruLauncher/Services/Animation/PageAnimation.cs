@@ -77,17 +77,52 @@ namespace TsuruLauncher.Services.Animation
 
         private static void OnStaggerChildrenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            if (d is Panel panel && (bool)e.NewValue)
+            if (d is not Panel panel) return;
+
+            panel.Loaded -= OnPanelLoaded;
+            panel.Unloaded -= OnPanelUnloaded;
+            panel.IsVisibleChanged -= OnPanelIsVisibleChanged;
+
+            if ((bool)e.NewValue)
             {
-                panel.Loaded -= OnPanelLoaded;
+                // ⚠ 不再订阅全局 LayoutUpdated：WPF 的 LayoutUpdated 在窗口任意角落发生
+                //   布局/滚动/hover 变化时都会高频触发，且之前从未退订，导致滚动时反复重播
+                //   错峰动画、闪屏与内存泄漏。改用 Loaded + IsVisibleChanged + 手动 ReplayStagger。
                 panel.Loaded += OnPanelLoaded;
-                panel.LayoutUpdated -= OnPanelLayoutUpdated;
-                panel.LayoutUpdated += OnPanelLayoutUpdated;
+                panel.Unloaded += OnPanelUnloaded;
+                panel.IsVisibleChanged += OnPanelIsVisibleChanged;
             }
         }
 
         private static void OnPanelLoaded(object sender, RoutedEventArgs e)
-            => PlayStagger(sender as Panel);
+        {
+            if (sender is Panel panel && panel.IsVisible && panel.Children.Count > 0)
+            {
+                panel.SetValue(LastStaggerCountProperty, panel.Children.Count);
+                PlayStagger(panel);
+            }
+        }
+
+        private static void OnPanelUnloaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is Panel panel)
+            {
+                panel.ClearValue(LastStaggerCountProperty);
+            }
+        }
+
+        private static void OnPanelIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (sender is Panel panel && panel.IsVisible && panel.IsLoaded && panel.Children.Count > 0)
+            {
+                int last = (int)panel.GetValue(LastStaggerCountProperty);
+                if (last != panel.Children.Count)
+                {
+                    panel.SetValue(LastStaggerCountProperty, panel.Children.Count);
+                    PlayStagger(panel);
+                }
+            }
+        }
 
         /// <summary>
         /// 每个面板各自记住上一次的子项数量（原先是一个 static 字段，
@@ -96,18 +131,6 @@ namespace TsuruLauncher.Services.Animation
         private static readonly DependencyProperty LastStaggerCountProperty =
             DependencyProperty.RegisterAttached(
                 "LastStaggerCount", typeof(int), typeof(PageAnimation), new PropertyMetadata(-1));
-
-        private static void OnPanelLayoutUpdated(object? sender, EventArgs e)
-        {
-            // 列表是虚拟化 / 异步填充的：子项数量变化时（例如资源列表刷新 / 类别切换）重播一次错峰入场。
-            if (sender is not Panel panel) return;
-            if (!panel.IsVisible || panel.Children.Count == 0) return;
-
-            int last = (int)panel.GetValue(LastStaggerCountProperty);
-            if (panel.Children.Count == last) return;
-            panel.SetValue(LastStaggerCountProperty, panel.Children.Count);
-            PlayStagger(panel);
-        }
 
         /// <summary>手动重播一次错峰入场（类别切换 / 搜索刷新时由 code-behind 调用）。</summary>
         public static void ReplayStagger(Panel? panel)

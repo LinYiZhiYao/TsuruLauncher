@@ -247,31 +247,33 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
-        <!-- ============ 工具卡：圆角 12 + 1px 描边 + 无阴影 ============ -->
+        <!-- ============ 工具卡：iOS 26 液态玻璃圆角卡 + 镜面追光 + 弹簧按压 ============ -->
         <Style x:Key="LabToolCard" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource Surface3Brush}"/>
+            <Setter Property="Background" Value="{DynamicResource GlassLightBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="CornerRadius" Value="16"/>
             <Setter Property="Padding" Value="14"/>
             <Setter Property="MinHeight" Value="118"/>
             <Setter Property="Margin" Value="0,0,0,12"/>
-            <!-- hover 颜色过渡：底色和描边都叠在 AdornerLayer 上做 250ms 动画。
-                 ⚠ 之前描边还留着 Trigger 直改 BorderBrush（硬切）——
-                   现在 HoverTintBorderBrush 也走同一套 Adorner，描边同样有过渡。 -->
-            <Setter Property="motion:MotionAssist.HoverTintBrush" Value="{DynamicResource Surface4Brush}"/>
-            <Setter Property="motion:MotionAssist.HoverTintMs" Value="250"/>
-            <Setter Property="motion:MotionAssist.HoverTintOpacity" Value="0.75"/>
+            <Setter Property="motion:LiquidGlassAssist.EnableSpecular" Value="True"/>
+            <Setter Property="motion:LiquidGlassAssist.SpecularIntensity" Value="0.72"/>
+            <Setter Property="motion:LiquidGlassAssist.SpecularRadius" Value="150"/>
+            <Setter Property="motion:MotionAssist.PressScale" Value="0.98"/>
+            <Setter Property="motion:MotionAssist.PressScaleMs" Value="130"/>
+            <Setter Property="motion:MotionAssist.PressScaleEase" Value="LiquidSpringSnappy"/>
+            <Setter Property="motion:MotionAssist.HoverTintBrush" Value="{DynamicResource GlassHoverBrush}"/>
+            <Setter Property="motion:MotionAssist.HoverTintMs" Value="200"/>
+            <Setter Property="motion:MotionAssist.HoverTintOpacity" Value="0.22"/>
             <Setter Property="motion:MotionAssist.HoverTintBorderBrush" Value="{DynamicResource GlassBorderHoverBrush}"/>
         </Style>
 
         <!-- ============ 详情面板卡 ============ -->
         <Style x:Key="LabPanelCard" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource Surface3Brush}"/>
+            <Setter Property="Background" Value="{DynamicResource GlassMediumBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <!-- 详情面板里的"内部卡片"：比外层面板（12）收一档，8~10 区间取 10 -->
-            <Setter Property="CornerRadius" Value="{StaticResource LabRadiusCard}"/>
+            <Setter Property="CornerRadius" Value="16"/>
             <Setter Property="Padding" Value="18"/>
         </Style>
     </Page.Resources>
@@ -738,13 +740,13 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Background="{DynamicResource Surface4Brush}"
-                                                    CornerRadius="{StaticResource LabRadiusInner}"
+                                            <Border Background="{DynamicResource GlassLightBrush}"
+                                                    CornerRadius="13"
                                                     BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
                                                     Padding="14" Margin="0,0,0,10"
-                                                    motion:MotionAssist.HoverTintBrush="{DynamicResource Surface5Brush}"
-                                                    motion:MotionAssist.HoverTintMs="250"
-                                                    motion:MotionAssist.HoverTintOpacity="0.75">
+                                                    motion:MotionAssist.HoverTintBrush="{DynamicResource GlassHoverBrush}"
+                                                    motion:MotionAssist.HoverTintMs="200"
+                                                    motion:MotionAssist.HoverTintOpacity="0.22">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>

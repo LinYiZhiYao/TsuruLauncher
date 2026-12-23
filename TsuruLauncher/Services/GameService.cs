@@ -80,9 +80,19 @@ namespace TsuruLauncher.Services
         }
 
         public GameInstance? ParseVersionJson(string jsonPath, string dotMinecraftPath, bool isIsolationEnabled)
+            => ParseVersionJsonInternal(jsonPath, dotMinecraftPath, isIsolationEnabled, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        private GameInstance? ParseVersionJsonInternal(string jsonPath, string dotMinecraftPath, bool isIsolationEnabled, HashSet<string> visited)
         {
             try
             {
+                string fullJsonPath = Path.GetFullPath(jsonPath);
+                if (!visited.Add(fullJsonPath))
+                {
+                    // 检测到环形 inheritsFrom（防止无限递归 StackOverflowException）
+                    return null;
+                }
+
                 string jsonContent = File.ReadAllText(jsonPath);
                 JObject json = JObject.Parse(jsonContent);
 
@@ -107,7 +117,7 @@ namespace TsuruLauncher.Services
                     }
                 }
 
-                // Handle Inheritance (Recursion)
+                // Handle Inheritance (Recursion with cycle guard)
                 GameInstance instance;
                 if (json.ContainsKey("inheritsFrom"))
                 {
@@ -115,15 +125,10 @@ namespace TsuruLauncher.Services
                     string parentDir = Path.Combine(dotMinecraftPath, "versions", parentId);
                     string parentJson = Path.Combine(parentDir, $"{parentId}.json");
                     
-                    if (File.Exists(parentJson))
+                    if (!string.IsNullOrEmpty(parentId) && File.Exists(parentJson))
                     {
-                        // Recursively parse parent
-                        instance = ParseVersionJson(parentJson, dotMinecraftPath, isIsolationEnabled) ?? new GameInstance();
-                        // Update ID and specific paths to the child version
+                        instance = ParseVersionJsonInternal(parentJson, dotMinecraftPath, isIsolationEnabled, visited) ?? new GameInstance();
                         instance.Id = id;
-                        instance.GameDir = isIsolationEnabled ? versionDir : dotMinecraftPath; 
-                        // Note: If parent was isolated, it might set GameDir to parentDir. We overwrite it here if child is isolated.
-                        // Actually, let's re-evaluate isolation for the child:
                         bool isIsolated = isIsolationEnabled || 
                                           Directory.Exists(Path.Combine(versionDir, "mods")) || 
                                           File.Exists(Path.Combine(versionDir, "options.txt"));
@@ -131,7 +136,6 @@ namespace TsuruLauncher.Services
                     }
                     else
                     {
-                        // Parent missing? Fallback to bare instance (might crash later)
                         instance = new GameInstance { Id = id, RootPath = dotMinecraftPath };
                     }
                 }
@@ -167,33 +171,18 @@ namespace TsuruLauncher.Services
                 // Assets: Child overrides parent (usually)
                 if (json["assetIndex"] != null) instance.AssetIndexId = json["assetIndex"]?["id"]?.ToString() ?? "legacy";
                 
-                int defaultJava = 8;
-                try 
-                {
-                    // Detect default Java by MC version if missing in JSON.
-                    // Strip loader suffixes first ("1.20.5-fabric-0.15.11" -> "1.20.5")
-                    // so the minor/patch heuristics see the bare MC version.
-                    string mcCore = Regex.Match(id, @"^\d+\.\d+(\.\d+)?").Value;
-                    var versionParts = string.IsNullOrEmpty(mcCore) ? id.Split('.') : mcCore.Split('.');
-                    if (versionParts.Length >= 2 && int.TryParse(versionParts[1], out int minor))
-                    {
-                        if (minor > 21) defaultJava = 21; // future versions
-                        else if (minor == 21) defaultJava = 21; // 1.21+
-                        else if (minor == 20)
-                        {
-                            // 1.20.5+ requires Java 21; 1.20.0–1.20.4 requires Java 17
-                            if (versionParts.Length >= 3 && int.TryParse(versionParts[2], out int patch) && patch >= 5)
-                                defaultJava = 21;
-                            else
-                                defaultJava = 17;
-                        }
-                        else if (minor >= 18) defaultJava = 17; // 1.18+
-                        else if (minor >= 17) defaultJava = 17; // 1.17 (16 actually, but 17 is standard now)
-                    }
-                } catch {}
+                int defaultJava = EstimateJavaVersion(id);
 
-                if (json["javaVersion"] != null) instance.RequiredJavaVersion = json["javaVersion"]?["majorVersion"]?.ToObject<int>() ?? defaultJava;
-                else instance.RequiredJavaVersion = defaultJava;
+                // 优先取当前 JSON 显式声明的 javaVersion；若子版本（如 Fabric）省略了该字段，
+                // 保留从父版本继承来的 RequiredJavaVersion，切勿用猜测值覆盖父版本的正确值！
+                if (json["javaVersion"]?["majorVersion"] != null)
+                {
+                    instance.RequiredJavaVersion = json["javaVersion"]!["majorVersion"]!.ToObject<int>();
+                }
+                else if (instance.RequiredJavaVersion <= 0)
+                {
+                    instance.RequiredJavaVersion = defaultJava;
+                }
 
                 // Libraries: Append child libraries to parent libraries
                 var libs = json["libraries"] as JArray;
@@ -234,6 +223,38 @@ namespace TsuruLauncher.Services
             }
         }
 
+        /// <summary>
+        /// 按 Minecraft 版本号估算最低 Java 主版本。
+        /// 兼容经典 1.x.y 方案以及 Mojang 2026+ 年份版本号方案（如 26.1 / 26.3-fabric-0.19.5）。
+        /// </summary>
+        private static int EstimateJavaVersion(string id)
+        {
+            try
+            {
+                string mcCore = Regex.Match(id ?? string.Empty, @"\d+\.\d+(\.\d+)?").Value;
+                if (string.IsNullOrEmpty(mcCore)) return 8;
+                var parts = mcCore.Split('.');
+                if (parts.Length < 2 || !int.TryParse(parts[0], out int major) || !int.TryParse(parts[1], out int minor))
+                    return 8;
+
+                // Mojang 新年份版本号方案（26.x+ 需要 Java 21/25；若父 JSON 未显式声明，默认 Java 21+）
+                if (major >= 26) return 21;
+                if (major >= 2) return 21;
+
+                // 经典 1.x.y
+                if (minor >= 21) return 21;
+                if (minor == 20)
+                {
+                    if (parts.Length >= 3 && int.TryParse(parts[2], out int patch) && patch >= 5)
+                        return 21;
+                    return 17;
+                }
+                if (minor >= 17) return 17;
+            }
+            catch { }
+            return 8;
+        }
+
         private LogConfig? ParseLogging(JToken loggingToken)
         {
             try
@@ -270,6 +291,7 @@ namespace TsuruLauncher.Services
             if (string.IsNullOrEmpty(name)) yield break;
 
             var parts = name.Split(':');
+            if (parts.Length < 3) yield break;
             var group = parts[0].Replace('.', '/');
             var artifact = parts[1];
             var version = parts[2];

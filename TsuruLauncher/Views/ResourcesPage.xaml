@@ -521,17 +521,21 @@
             <Setter Property="MaxHeight" Value="200"/>
             <Setter Property="Margin" Value="0"/>
             <Setter Property="Padding" Value="14"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Background" Value="{DynamicResource Surface3Brush}"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="Background" Value="{DynamicResource GlassLightBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <!-- hover 颜色过渡 250ms（Axolotl InstanceRowCard.vue:15 / GridDisplay.vue:530 的
-                 transition-[...background-color...]），走 AdornerLayer 色块动画 Opacity，
-                 不再用 Trigger 直接换 Background 的瞬时硬切。 -->
-            <Setter Property="motion:MotionAssist.HoverTintBrush" Value="{DynamicResource Surface4Brush}"/>
-            <Setter Property="motion:MotionAssist.HoverTintMs" Value="250"/>
-            <Setter Property="motion:MotionAssist.HoverTintOpacity" Value="0.6"/>
+            <Setter Property="motion:LiquidGlassAssist.EnableSpecular" Value="True"/>
+            <Setter Property="motion:LiquidGlassAssist.SpecularIntensity" Value="0.70"/>
+            <Setter Property="motion:LiquidGlassAssist.SpecularRadius" Value="140"/>
+            <Setter Property="motion:MotionAssist.PressScale" Value="0.98"/>
+            <Setter Property="motion:MotionAssist.PressScaleMs" Value="130"/>
+            <Setter Property="motion:MotionAssist.PressScaleEase" Value="LiquidSpringSnappy"/>
+            <Setter Property="motion:MotionAssist.HoverTintBrush" Value="{DynamicResource GlassHoverBrush}"/>
+            <Setter Property="motion:MotionAssist.HoverTintMs" Value="200"/>
+            <Setter Property="motion:MotionAssist.HoverTintOpacity" Value="0.20"/>
+            <Setter Property="motion:MotionAssist.HoverTintBorderBrush" Value="{DynamicResource GlassBorderHoverBrush}"/>
         </Style>
 
         <Style x:Key="MiniButton" TargetType="Button">
@@ -678,12 +682,13 @@
 
         <!-- 列表行卡片：缩略图 + 标题 + 平台徽标 + 简介 + 标签行 + 下载量 + 更新时间 + 「+ 安装」 -->
         <DataTemplate x:Key="ProjectRowTemplate">
-            <Border Background="{DynamicResource Surface3Brush}" BorderBrush="{DynamicResource GlassBorderBrush}"
-                    BorderThickness="1" CornerRadius="12" Padding="12,10" Margin="0,0,0,8" Cursor="Hand"
+            <Border Background="{DynamicResource GlassLightBrush}" BorderBrush="{DynamicResource GlassBorderBrush}"
+                    BorderThickness="1" CornerRadius="15" Padding="12,10" Margin="0,0,0,8" Cursor="Hand"
                     MouseLeftButtonUp="ProjectCard_Click" MouseEnter="ProjectRow_MouseEnter" Tag="{Binding Project}"
-                    motion:MotionAssist.HoverTintBrush="{DynamicResource Surface4Brush}"
-                    motion:MotionAssist.HoverTintMs="250"
-                    motion:MotionAssist.HoverTintOpacity="0.6">
+                    motion:MotionAssist.HoverTintBrush="{DynamicResource GlassHoverBrush}"
+                    motion:MotionAssist.HoverTintMs="200"
+                    motion:MotionAssist.HoverTintOpacity="0.20"
+                    motion:MotionAssist.HoverTintBorderBrush="{DynamicResource GlassBorderHoverBrush}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -924,7 +929,7 @@
                           seg:SegmentedIndicator.Indicator="{Binding ElementName=CategoryPillIndicator}">
                         <Canvas IsHitTestVisible="False">
                             <Border x:Name="CategoryPillIndicator" CornerRadius="15" Opacity="0"
-                                    Background="{DynamicResource AccentBrush}"/>
+                                    Background="{DynamicResource LiquidAccentBrush}"/>
                         </Canvas>
                         <StackPanel Orientation="Horizontal">
                             <RadioButton Style="{StaticResource CategoryPill}" GroupName="ResourceCategoryTop" Content="📦  整合包"
@@ -963,7 +968,7 @@
                     </TextBox.InputBindings>
                 </TextBox>
 
-                <ComboBox x:Name="SourceSelector" Grid.Column="1" Margin="8,0,0,0" Height="38" Width="182" FontSize="12.5"
+                <ComboBox x:Name="SourceSelector" Grid.Column="1" Margin="8,0,0,0" Height="38" Width="204" FontSize="12.5"
                           ItemsSource="{Binding SourceOptions}" SelectedIndex="0"
                           SelectionChanged="SourceSelector_SelectionChanged"
                           ToolTip="所有来源：Modrinth / CurseForge（CurseForge 需要 API Key）"/>

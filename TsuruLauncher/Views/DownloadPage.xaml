@@ -22,13 +22,15 @@
         <conv:StringMatchToBoolConverter x:Key="StringMatchToBool"/>
         <conv:StepDotBrushConverter x:Key="StepDotBrush"/>
 
-        <!-- ══════════ 卡片：圆角 12 + 1px 描边 + 无阴影 ══════════ -->
-        <!-- hover 颜色 250ms：见 iOS26.HoverCardTint 说明（AdornerLayer 色块动画 Opacity） -->
+        <!-- ══════════ 卡片：iOS 26 液态玻璃圆角卡 + 镜面追光 ══════════ -->
         <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource Surface3Brush}"/>
+            <Setter Property="Background" Value="{DynamicResource GlassLightBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="anim:LiquidGlassAssist.EnableSpecular" Value="True"/>
+            <Setter Property="anim:LiquidGlassAssist.SpecularIntensity" Value="0.72"/>
+            <Setter Property="anim:LiquidGlassAssist.SpecularRadius" Value="160"/>
         </Style>
 
         <Style x:Key="SectionLabel" TargetType="TextBlock">
@@ -56,7 +58,7 @@
             <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}"/>
         </Style>
 
-        <!-- ══════════ 主按钮：强调色实心胶囊 ══════════ -->
+        <!-- ══════════ 主按钮：iOS 26 液态强调色胶囊 + 顶光 + 弹簧按压 ══════════ -->
         <Style x:Key="PrimaryButton" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Height" Value="40"/>
@@ -64,17 +66,23 @@
             <Setter Property="FontSize" Value="13.5"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}"/>
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource LiquidAccentBrush}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="Bd" CornerRadius="20" Background="{TemplateBinding Background}"/>
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="Bd" CornerRadius="20" Background="{TemplateBinding Background}"
+                                    BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1"/>
+                            <Border CornerRadius="19,19,9,9" Height="15" VerticalAlignment="Top" Margin="2,1,2,0"
+                                    Background="{DynamicResource LiquidTopSheenBrush}" Opacity="0.52" IsHitTestVisible="False"/>
 
-                            <!-- 悬停高亮：叠加层动画（改 Background 是硬切） -->
+                            <!-- 悬停高亮：叠加层动画 -->
                             <Border x:Name="HoverBd" CornerRadius="20"
-                                    Background="{DynamicResource AccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
+                                    Background="{DynamicResource LiquidAccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
 
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Margin="{TemplateBinding Padding}"/>
@@ -85,7 +93,7 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity"
-                                                             To="1" Duration="0:0:0.14" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                                             To="1" Duration="0:0:0.15" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
@@ -93,7 +101,29 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity"
-                                                             To="0" Duration="0:0:0.12" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                                             To="0" Duration="0:0:0.14" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.95" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.95" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1.0" Duration="0:0:0.24" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1.0" Duration="0:0:0.24" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -103,7 +133,6 @@
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <!-- 禁用态原来 Setter 改 Opacity 也是硬切 -->
                                             <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="Opacity"
                                                              To="0.4" Duration="0:0:0.16" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                         </Storyboard>
@@ -124,29 +153,30 @@
             </Setter>
         </Style>
 
-        <!-- ══════════ 次按钮：透明 / 浅底 ══════════ -->
+        <!-- ══════════ 次按钮：iOS 26 液态玻璃胶囊 ══════════ -->
         <Style x:Key="ToolButton" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Height" Value="38"/>
             <Setter Property="Padding" Value="14,0"/>
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-            <Setter Property="Background" Value="{DynamicResource Surface4Brush}"/>
+            <Setter Property="Background" Value="{DynamicResource LiquidPillBrush}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="Bd" CornerRadius="10" Background="{TemplateBinding Background}"/>
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="Bd" CornerRadius="16" Background="{TemplateBinding Background}"
+                                    BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"/>
 
-                            <!-- 悬停底色：叠加层 + Opacity 动画（改 Background 是硬切） -->
-                            <Border x:Name="HoverBd" CornerRadius="10"
-                                    Background="{DynamicResource Surface5Brush}" Opacity="0" IsHitTestVisible="False"/>
+                            <Border x:Name="HoverBd" CornerRadius="16"
+                                    Background="{DynamicResource GlassHoverBrush}"
+                                    BorderBrush="{DynamicResource GlassBorderHoverBrush}" BorderThickness="1"
+                                    Opacity="0" IsHitTestVisible="False"/>
 
-                            <!-- ⚠⚠ 这里**不能**用「两层 ContentPresenter + TextElement.Foreground」那套！
-                                 实测在 Button 模板里 ContentPresenter 上的 TextElement.Foreground
-                                 不会传到内容里的 TextBlock（文字直接看不见）。
-                                 悬停只改底色，文字色交给 Button 自己的 Foreground（继承下去）。 -->
                             <ContentPresenter x:Name="Content" HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Margin="{TemplateBinding Padding}"/>
                         </Grid>
@@ -165,6 +195,28 @@
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity"
                                                              To="0" Duration="0:0:0.12" EasingFunction="{StaticResource EaseOutCubic}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.95" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.95" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1.0" Duration="0:0:0.24" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1.0" Duration="0:0:0.24" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -515,7 +567,7 @@
                           seg:SegmentedIndicator.Indicator="{Binding ElementName=InstanceFilterPill}">
                         <Canvas IsHitTestVisible="False">
                             <Border x:Name="InstanceFilterPill" CornerRadius="14" Opacity="0"
-                                    Background="{DynamicResource AccentBrush}"/>
+                                    Background="{DynamicResource LiquidAccentBrush}"/>
                         </Canvas>
                         <StackPanel Orientation="Horizontal">
                             <RadioButton Content="全部实例" Style="{StaticResource SegmentButton}" GroupName="InstanceFilter"
@@ -844,7 +896,7 @@
                                           seg:SegmentedIndicator.Indicator="{Binding ElementName=VersionTypePill}">
                                         <Canvas IsHitTestVisible="False">
                                             <Border x:Name="VersionTypePill" CornerRadius="14" Opacity="0"
-                                                    Background="{DynamicResource AccentBrush}"/>
+                                                    Background="{DynamicResource LiquidAccentBrush}"/>
                                         </Canvas>
                                         <StackPanel Orientation="Horizontal">
                                             <RadioButton Content="正式版" Style="{StaticResource SegmentButton}" GroupName="VersionType"
@@ -896,7 +948,7 @@
                                           seg:SegmentedIndicator.Indicator="{Binding ElementName=WizardLoaderPill}">
                                         <Canvas IsHitTestVisible="False">
                                             <Border x:Name="WizardLoaderPill" CornerRadius="14" Opacity="0"
-                                                    Background="{DynamicResource AccentBrush}"/>
+                                                    Background="{DynamicResource LiquidAccentBrush}"/>
                                         </Canvas>
                                         <StackPanel Orientation="Horizontal">
                                             <RadioButton Content="None" Style="{StaticResource SegmentButton}" GroupName="WizardLoader"

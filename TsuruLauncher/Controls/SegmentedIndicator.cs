@@ -119,8 +119,14 @@ namespace TsuruLauncher.Controls
             public FrameworkElement Host = null!;
             public FrameworkElement? Indicator;
             public TranslateTransform? Translate;
+            public ScaleTransform? Scale;
             public SegmentAxis Axis = SegmentAxis.Horizontal;
             public double Ms = AxolotlMotion.NavSliderMs;
+            public int AnimToken;
+
+            // 实例级频率熔断（旧实现是全局 static，多个分段条同时 resize 会互相抢配额）
+            public int ResizeStreak;
+            public DateTime ResizeStreakStart = DateTime.MinValue;
 
             /// <summary>当前挂在宿主子树里的分段项（已挂 SizeChanged）。</summary>
             public readonly List<RadioButton> Items = new();
@@ -196,8 +202,8 @@ namespace TsuruLauncher.Controls
             ind.IsHitTestVisible = false;
             ind.HorizontalAlignment = HorizontalAlignment.Left;
             ind.VerticalAlignment = VerticalAlignment.Top;
-            ind.RenderTransformOrigin = new Point(0, 0);
-            st.Translate = EnsureTranslate(ind);
+            ind.RenderTransformOrigin = new Point(0.5, 0.5);
+            EnsureTransforms(ind, out st.Scale, out st.Translate);
 
             SetState(host, st);
 
@@ -233,10 +239,13 @@ namespace TsuruLauncher.Controls
 
             if (st.Indicator != null)
             {
-                var tr = EnsureTranslate(st.Indicator);
+                EnsureTransforms(st.Indicator, out var sc, out var tr);
                 tr.BeginAnimation(TranslateTransform.XProperty, null);
                 tr.BeginAnimation(TranslateTransform.YProperty, null);
                 tr.X = 0; tr.Y = 0;
+                sc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                sc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                sc.ScaleX = 1.0; sc.ScaleY = 1.0;
                 st.Indicator.BeginAnimation(FrameworkElement.WidthProperty, null);
                 st.Indicator.BeginAnimation(FrameworkElement.HeightProperty, null);
                 st.Indicator.BeginAnimation(UIElement.OpacityProperty, null);
@@ -246,36 +255,45 @@ namespace TsuruLauncher.Controls
             SetState(host, null);
         }
 
-        /// <summary>取出/建立指示块的 TranslateTransform（已有则复用，不覆盖作者写的变换）。</summary>
-        private static TranslateTransform EnsureTranslate(FrameworkElement ind)
+        /// <summary>取出/建立指示块的 ScaleTransform + TranslateTransform（组合进 TransformGroup，绝不覆盖已有变换）。</summary>
+        private static void EnsureTransforms(FrameworkElement ind, out ScaleTransform scale, out TranslateTransform translate)
         {
-            if (ind.RenderTransform is TranslateTransform direct) return direct;
-
-            if (ind.RenderTransform is TransformGroup group)
+            TransformGroup group;
+            if (ind.RenderTransform is TransformGroup existingGroup)
             {
-                foreach (var child in group.Children)
-                    if (child is TranslateTransform existing) return existing;
-                var added = new TranslateTransform();
-                group.Children.Add(added);
-                return added;
+                group = existingGroup;
+            }
+            else
+            {
+                group = new TransformGroup();
+                var previous = ind.RenderTransform;
+                ind.RenderTransform = null;
+                if (previous != null && !previous.Value.IsIdentity)
+                    group.Children.Add(previous);
+                ind.RenderTransform = group;
             }
 
-            if (ind.RenderTransform == null || ind.RenderTransform.Value.IsIdentity)
+            ScaleTransform? foundScale = null;
+            TranslateTransform? foundTranslate = null;
+            foreach (var child in group.Children)
             {
-                var t = new TranslateTransform();
-                ind.RenderTransform = t;
-                return t;
+                if (child is ScaleTransform sc) foundScale ??= sc;
+                else if (child is TranslateTransform tr) foundTranslate ??= tr;
             }
 
-            // 作者自己写了别的变换：包一层 TransformGroup，绝不丢掉它
-            var wrapper = new TransformGroup();
-            var previous = ind.RenderTransform;
-            ind.RenderTransform = null;
-            wrapper.Children.Add(previous);
-            var own = new TranslateTransform();
-            wrapper.Children.Add(own);
-            ind.RenderTransform = wrapper;
-            return own;
+            if (foundScale == null)
+            {
+                foundScale = new ScaleTransform(1.0, 1.0);
+                group.Children.Insert(0, foundScale);
+            }
+            if (foundTranslate == null)
+            {
+                foundTranslate = new TranslateTransform();
+                group.Children.Add(foundTranslate);
+            }
+
+            scale = foundScale;
+            translate = foundTranslate;
         }
 
         #endregion
@@ -403,19 +421,17 @@ namespace TsuruLauncher.Controls
         //
         //   这里加个频率熔断：1 秒内超过 N 次就停手。
         //   **宁可指示块位置差一点，也绝不能卡死。**
-        private static int _resizeStreak;
-        private static DateTime _resizeStreakStart = DateTime.MinValue;
         private const int ResizeStreakLimit = 60;
 
-        private static bool ResizeAllowed()
+        private static bool ResizeAllowed(SegmentState st)
         {
             var now = DateTime.UtcNow;
-            if ((now - _resizeStreakStart).TotalSeconds > 1.0)
+            if ((now - st.ResizeStreakStart).TotalSeconds > 1.0)
             {
-                _resizeStreakStart = now;
-                _resizeStreak = 0;
+                st.ResizeStreakStart = now;
+                st.ResizeStreak = 0;
             }
-            return ++_resizeStreak <= ResizeStreakLimit;
+            return ++st.ResizeStreak <= ResizeStreakLimit;
         }
 
         private static void OnHostSizeChanged(object sender, SizeChangedEventArgs e)
@@ -424,7 +440,7 @@ namespace TsuruLauncher.Controls
             var st = GetState(host);
             if (st == null) return;
             if (st.Animating) return;              // 位移在播：绝不把它拽回去
-            if (!ResizeAllowed()) return;          // 熔断
+            if (!ResizeAllowed(st)) return;        // 熔断
             UpdateCore(st, animate: false, reason: "resize");
         }
 
@@ -443,7 +459,7 @@ namespace TsuruLauncher.Controls
             var st = (SegmentState?)item.GetValue(OwnerProperty);
             if (st == null) return;
             if (st.Animating) return;
-            if (!ResizeAllowed()) return;          // 熔断（见上面 ResizeAllowed 的说明）
+            if (!ResizeAllowed(st)) return;        // 熔断（实例级，避免不同分段条互相抢配额）
             UpdateCore(st, animate: false, reason: "item-resize");
         }
 
@@ -510,11 +526,12 @@ namespace TsuruLauncher.Controls
                     origin = new Point(origin.X - canvasOrigin.X, origin.Y - canvasOrigin.Y);
                 }
 
-                var tr = st.Translate ??= EnsureTranslate(ind);
+                if (st.Translate == null || st.Scale == null)
+                    EnsureTransforms(ind, out st.Scale, out st.Translate);
+                var tr = st.Translate;
+                var sc = st.Scale;
 
                 // ① 先读出「动画中的当前值」，再清时钟 —— 清完读到的才是基值
-                //    Translate 的基值恒为 0，所以可视位置 = 上一次基线 + 当前动画值；
-                //    Width/Height 的基值就是上一次的目标，所以当前动画值本身就是可视宽度。
                 double curX = tr.X, curY = tr.Y;
                 double curW = ind.Width, curH = ind.Height;
                 if (double.IsNaN(curW) || curW < 1) curW = w;
@@ -522,6 +539,10 @@ namespace TsuruLauncher.Controls
 
                 tr.BeginAnimation(TranslateTransform.XProperty, null);
                 tr.BeginAnimation(TranslateTransform.YProperty, null);
+                sc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                sc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                sc.ScaleX = 1.0;
+                sc.ScaleY = 1.0;
                 ind.BeginAnimation(FrameworkElement.WidthProperty, null);
                 ind.BeginAnimation(FrameworkElement.HeightProperty, null);
 
@@ -570,28 +591,53 @@ namespace TsuruLauncher.Controls
 
                 st.Animating = true;
                 st.Shown = true;
+                int token = ++st.AnimToken;
                 ind.Opacity = 1;
                 ind.BeginAnimation(UIElement.OpacityProperty, null);
 
                 // 宽度动画期间挂 BitmapCache（受 1.2MP 上限，结束即摘）
                 MotionAssist.EnableBitmapCache(ind, true);
 
-                var ease = AxolotlMotion.EaseInOut;
-                var dur = AxolotlMotion.Ms(st.Ms);
+                // iOS 26 Liquid Glass 弹性胶囊：物理弹簧位移 + 运动中微幅果冻拉伸（体积守恒）
+                double springMs = Math.Max(st.Ms, 240.0);
+                var springEase = AxolotlMotion.LiquidSpringSnappy;
+                var dur = AxolotlMotion.Ms(springMs);
 
                 if (axisX && Math.Abs(fromX) > 0.01)
-                    tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(fromX, 0, dur) { EasingFunction = ease });
+                    tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(fromX, 0, dur) { EasingFunction = springEase });
                 else { tr.X = 0; }
                 if (axisY && Math.Abs(fromY) > 0.01)
-                    tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = ease });
+                    tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, dur) { EasingFunction = springEase });
                 else { tr.Y = 0; }
 
-                var widthAnim = new DoubleAnimation(prevW, w, dur) { EasingFunction = ease };
-                widthAnim.Completed += (s, e) => Finish(st);
+                // 液态微形变（水平移动拉长 X / 轻收 Y；垂直移动拉长 Y / 轻收 X）
+                double travel = Math.Max(Math.Abs(fromX), Math.Abs(fromY));
+                if (travel > 8.0)
+                {
+                    bool horizontalMove = Math.Abs(fromX) >= Math.Abs(fromY);
+                    double stretchPeak = Math.Min(1.09, 1.03 + travel * 0.0004);
+                    double squashDip = 1.0 / Math.Sqrt(stretchPeak);
+
+                    var sxAnim = new DoubleAnimationUsingKeyFrames { Duration = dur };
+                    sxAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(0.0)));
+                    sxAnim.KeyFrames.Add(new EasingDoubleKeyFrame(horizontalMove ? stretchPeak : squashDip, KeyTime.FromPercent(0.28)) { EasingFunction = AxolotlMotion.EaseOut });
+                    sxAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0)) { EasingFunction = springEase });
+
+                    var syAnim = new DoubleAnimationUsingKeyFrames { Duration = dur };
+                    syAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(0.0)));
+                    syAnim.KeyFrames.Add(new EasingDoubleKeyFrame(horizontalMove ? squashDip : stretchPeak, KeyTime.FromPercent(0.28)) { EasingFunction = AxolotlMotion.EaseOut });
+                    syAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0)) { EasingFunction = springEase });
+
+                    sc.BeginAnimation(ScaleTransform.ScaleXProperty, sxAnim);
+                    sc.BeginAnimation(ScaleTransform.ScaleYProperty, syAnim);
+                }
+
+                var widthAnim = new DoubleAnimation(prevW, w, dur) { EasingFunction = springEase };
+                widthAnim.Completed += (s, e) => Finish(st, token);
                 ind.BeginAnimation(FrameworkElement.WidthProperty, widthAnim);
 
                 if (Math.Abs(prevH - h) > 0.5)
-                    ind.BeginAnimation(FrameworkElement.HeightProperty, new DoubleAnimation(prevH, h, dur) { EasingFunction = ease });
+                    ind.BeginAnimation(FrameworkElement.HeightProperty, new DoubleAnimation(prevH, h, dur) { EasingFunction = springEase });
 
                 Log(st, target, reason, fromX, fromY, fromX, fromY, w, h, sw, skipped: false);
             }
@@ -601,9 +647,10 @@ namespace TsuruLauncher.Controls
             }
         }
 
-        /// <summary>动画收尾：强制归位（清时钟 + 位移归零 + 摘 BitmapCache），不留 HoldEnd 残留。</summary>
-        private static void Finish(SegmentState st)
+        /// <summary>动画收尾：按轮次归位（清时钟 + 位移/缩放归零 + 摘 BitmapCache），旧轮次不会覆盖新一轮。</summary>
+        private static void Finish(SegmentState st, int token)
         {
+            if (st.AnimToken != token) return;
             var ind = st.Indicator;
             if (ind == null) return;
             try
@@ -617,6 +664,13 @@ namespace TsuruLauncher.Controls
                     tr.BeginAnimation(TranslateTransform.XProperty, null);
                     tr.BeginAnimation(TranslateTransform.YProperty, null);
                     tr.X = 0; tr.Y = 0;
+                }
+                var sc = st.Scale;
+                if (sc != null)
+                {
+                    sc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    sc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    sc.ScaleX = 1.0; sc.ScaleY = 1.0;
                 }
             }
             catch { }

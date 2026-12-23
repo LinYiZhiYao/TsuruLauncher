@@ -51,9 +51,6 @@ namespace TsuruLauncher.Views
 
             if (Environment.GetEnvironmentVariable("TSURU_PERF") == "1")
                 Utilities.Logger.LogInfo($"[Perf] HomePage 构造（XAML 解析）{_ctorClock.Elapsed.TotalMilliseconds:F1}ms");
-
-            if (Environment.GetEnvironmentVariable("TSURU_PERF") == "1")
-                Utilities.Logger.LogInfo($"[Perf] HomePage 构造（XAML 解析）{_ctorClock.Elapsed.TotalMilliseconds:F1}ms");
         }
 
         #region 两态切换（极简 / 信息主页）
@@ -256,7 +253,6 @@ namespace TsuruLauncher.Views
             vm.RefreshNews();
             vm.RefreshJavaVersion();
             vm.RefreshVersionTexts(vm.SelectedVersion);
-            vm.RefreshLibraryStats();
 
             vm.InitializeHomeWidgets();
 
@@ -743,7 +739,7 @@ namespace TsuruLauncher.Views
                             break;
                         case 7:
                             var toRemove = vm.HomeWidgets.FirstOrDefault(w => w.Kind == "java");
-                            RemoveWidgetAnimated(toRemove);
+                            if (toRemove != null) RemoveWidgetAnimated(toRemove);
                             Utilities.Logger.LogInfo("[SelfTest] 7 移除 java（走带退出动画的路径）-> 共 " + vm.HomeWidgets.Count + " 个");
                             break;
                         case 8:
@@ -761,18 +757,24 @@ namespace TsuruLauncher.Views
                             break;
                         case 10:
                             var acc = vm.HomeWidgets.FirstOrDefault(w => w.Kind == "account");
-                            int before = vm.HomeWidgets.IndexOf(acc);
-                            vm.MoveWidget(acc, -1);
-                            Utilities.Logger.LogInfo("[SelfTest] 10 向前移动 account " + before + " -> " +
-                                vm.HomeWidgets.IndexOf(acc) + "  顺序: " +
-                                string.Join(",", vm.HomeWidgets.Select(w => w.Kind)));
+                            if (acc != null)
+                            {
+                                int before = vm.HomeWidgets.IndexOf(acc);
+                                vm.MoveWidget(acc, -1);
+                                Utilities.Logger.LogInfo("[SelfTest] 10 向前移动 account " + before + " -> " +
+                                    vm.HomeWidgets.IndexOf(acc) + "  顺序: " +
+                                    string.Join(",", vm.HomeWidgets.Select(w => w.Kind)));
+                            }
                             break;
                         case 11:
                             var acc2 = vm.HomeWidgets.FirstOrDefault(w => w.Kind == "account");
-                            int b2 = vm.HomeWidgets.IndexOf(acc2);
-                            vm.MoveWidget(acc2, 1);
-                            Utilities.Logger.LogInfo("[SelfTest] 11 向后移动 account " + b2 + " -> " +
-                                vm.HomeWidgets.IndexOf(acc2));
+                            if (acc2 != null)
+                            {
+                                int b2 = vm.HomeWidgets.IndexOf(acc2);
+                                vm.MoveWidget(acc2, 1);
+                                Utilities.Logger.LogInfo("[SelfTest] 11 向后移动 account " + b2 + " -> " +
+                                    vm.HomeWidgets.IndexOf(acc2));
+                            }
                             break;
                         case 12:
                             CapturePackedPositionsAsFree();

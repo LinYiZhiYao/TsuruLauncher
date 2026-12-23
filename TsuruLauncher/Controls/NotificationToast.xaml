@@ -43,14 +43,14 @@
         <TranslateTransform x:Name="SlideTransform"/>
     </UserControl.RenderTransform>
 
-    <Border x:Name="Container" CornerRadius="16"
-            Background="{DynamicResource Surface5Brush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.4" Color="#000000"/>
-        </Border.Effect>
+    <Border x:Name="Container" CornerRadius="20"
+            Background="{DynamicResource SurfaceDropdownBrush}"
+            BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1.2"
+            ClipToBounds="True">
         <Grid>
-            <!-- Glass highlight -->
-            <Border CornerRadius="16" Background="{DynamicResource AccentGlassLightBrush}" VerticalAlignment="Top" Height="24"/>
+            <!-- iOS 26 顶部镜面折射高光带（零 DropShadowEffect，纯硬件合成） -->
+            <Border CornerRadius="20,20,0,0" Background="{DynamicResource LiquidTopSheenBrush}"
+                    VerticalAlignment="Top" Height="26" IsHitTestVisible="False"/>
             
             <Grid Margin="16,12">
                 <Grid.ColumnDefinitions>

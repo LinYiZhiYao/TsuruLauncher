@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.IO.Compression;
@@ -16,6 +17,25 @@ namespace TsuruLauncher.Services
     {
         private readonly NotificationService _notificationService;
         private readonly ConfigService _configService;
+        private static long _cachedTotalMemoryMb;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        private struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
         public LaunchService(NotificationService notificationService, ConfigService configService)
         {
@@ -25,16 +45,23 @@ namespace TsuruLauncher.Services
 
         public static long GetTotalSystemMemoryMB()
         {
+            if (_cachedTotalMemoryMb > 0) return _cachedTotalMemoryMb;
             try
             {
-                var mos = new System.Management.ManagementObjectSearcher("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem");
-                foreach (var obj in mos.Get())
+                var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+                if (GlobalMemoryStatusEx(ref status) && status.ullTotalPhys > 0)
                 {
-                    var bytes = Convert.ToInt64(obj["TotalPhysicalMemory"]);
-                    return bytes / 1024 / 1024;
+                    long mb = (long)(status.ullTotalPhys / (1024UL * 1024UL));
+                    if (mb >= 512)
+                    {
+                        _cachedTotalMemoryMb = mb;
+                        return mb;
+                    }
                 }
             }
             catch { }
+
+            _cachedTotalMemoryMb = 8192;
             return 8192;
         }
 
@@ -142,12 +169,51 @@ namespace TsuruLauncher.Services
             string nativesPath = Path.Combine(game.GameDir, "natives");
             string logFile = Path.Combine(game.GameDir, "gemini_launch_log.txt");
 
-            try { File.WriteAllText(logFile, $"--- Launch Log {DateTime.Now} ---\n"); } catch {}
+            // 带锁缓冲日志写入：替代每行 File.AppendAllText（防止游戏高频 stdout 阻塞磁盘 I/O）
+            var logLock = new object();
+            StreamWriter? logWriter = null;
+            try
+            {
+                logWriter = new StreamWriter(logFile, append: false, new UTF8Encoding(false)) { AutoFlush = false };
+                logWriter.WriteLine($"--- Launch Log {DateTime.Now} ---");
+                logWriter.Flush();
+            }
+            catch { }
+
+            long lastFlushTick = Environment.TickCount64;
             void Log(string m)
             {
                 Logger.LogDebug(m);
-                try { File.AppendAllText(logFile, m + "\n"); } catch { }
+                lock (logLock)
+                {
+                    if (logWriter != null)
+                    {
+                        try
+                        {
+                            logWriter.WriteLine(m);
+                            long now = Environment.TickCount64;
+                            if (now - lastFlushTick >= 350)
+                            {
+                                logWriter.Flush();
+                                lastFlushTick = now;
+                            }
+                        }
+                        catch { }
+                    }
+                }
                 LaunchLogHub.Append(m);
+            }
+
+            void CloseLogWriter()
+            {
+                lock (logLock)
+                {
+                    if (logWriter != null)
+                    {
+                        try { logWriter.Flush(); logWriter.Dispose(); } catch { }
+                        logWriter = null;
+                    }
+                }
             }
 
             Log($"[Config] MinRAM={minRamMb}M MaxRAM={maxRamMb}M Java={javaPath}");
@@ -167,9 +233,13 @@ namespace TsuruLauncher.Services
 
             statusCallback?.Invoke("启动游戏进程...");
             Process? process = StartGameProcess(javaPath, sbArgs.ToString().Trim(), game.GameDir, nativesPath, Log, game.PreLaunchCommand);
-            if (process == null) return null;
+            if (process == null)
+            {
+                CloseLogWriter();
+                return null;
+            }
 
-            WireProcessOutput(process, Log);
+            WireProcessOutput(process, Log, CloseLogWriter);
             return process;
         }
 
@@ -184,16 +254,17 @@ namespace TsuruLauncher.Services
             {
                 maxRam = globalMaxRam > 0 ? globalMaxRam : 4096;
                 minRam = _configService.Settings.MinRam > 0 ? _configService.Settings.MinRam : 512;
-            }
 
-            if (_configService.Settings.AutoDetectMemory)
-            {
-                long totalMem = GetTotalSystemMemoryMB();
-                long recommended = totalMem * 50 / 100;
-                recommended = Math.Max(1024, Math.Min(recommended, totalMem - 1024));
-                if (maxRam > recommended || maxRam <= 0)
-                    maxRam = (int)Math.Max(2048, recommended);
-                minRam = Math.Min(minRam, maxRam / 3);
+                // 仅在启用全局设置时才应用全局自动内存，绝不覆盖用户给单个版本单独指定的 CustomMemoryMb
+                if (_configService.Settings.AutoDetectMemory)
+                {
+                    long totalMem = GetTotalSystemMemoryMB();
+                    long recommended = totalMem * 50 / 100;
+                    recommended = Math.Max(1024, Math.Min(recommended, totalMem - 1024));
+                    if (maxRam > recommended || maxRam <= 0)
+                        maxRam = (int)Math.Max(2048, recommended);
+                    minRam = Math.Min(minRam, maxRam / 3);
+                }
             }
 
             // Clamp max first, then clamp min against the FINAL max so -Xms can never exceed -Xmx
@@ -208,6 +279,10 @@ namespace TsuruLauncher.Services
                 try { Directory.Delete(nativesPath, true); } catch {}
             Directory.CreateDirectory(nativesPath);
 
+            string fullNativesRoot = Path.GetFullPath(nativesPath);
+            if (!fullNativesRoot.EndsWith(Path.DirectorySeparatorChar))
+                fullNativesRoot += Path.DirectorySeparatorChar;
+
             foreach (var lib in game.Libraries)
             {
                 string fullPath = Path.Combine(librariesPath, lib.Path.Replace('/', Path.DirectorySeparatorChar));
@@ -221,10 +296,17 @@ namespace TsuruLauncher.Services
                         {
                             foreach (var entry in archive.Entries)
                             {
-                                if ((entry.FullName.EndsWith(".dll") || entry.FullName.EndsWith(".so") || entry.FullName.EndsWith(".dylib"))
-                                    && !entry.FullName.Contains("META-INF"))
+                                if ((entry.FullName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                                     entry.FullName.EndsWith(".so", StringComparison.OrdinalIgnoreCase) ||
+                                     entry.FullName.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase))
+                                    && !entry.FullName.Contains("META-INF", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    entry.ExtractToFile(Path.Combine(nativesPath, entry.Name), true);
+                                    string safeFileName = Path.GetFileName(entry.Name);
+                                    if (string.IsNullOrEmpty(safeFileName)) continue;
+                                    string destFile = Path.GetFullPath(Path.Combine(nativesPath, safeFileName));
+                                    if (!destFile.StartsWith(fullNativesRoot, StringComparison.OrdinalIgnoreCase))
+                                        continue; // 防 Zip Slip 路径穿越
+                                    entry.ExtractToFile(destFile, true);
                                 }
                             }
                         }
@@ -328,7 +410,12 @@ namespace TsuruLauncher.Services
                 sbArgs.Append(val).Append(" ");
             }
 
-            if (game.JvmArguments.Count == 0 || !sbArgs.ToString().Contains("-cp"))
+            string builtArgs = sbArgs.ToString();
+            bool hasClasspathFlag = builtArgs.Contains(" -cp ", StringComparison.Ordinal) ||
+                                    builtArgs.StartsWith("-cp ", StringComparison.Ordinal) ||
+                                    builtArgs.Contains(" -classpath ", StringComparison.Ordinal) ||
+                                    builtArgs.StartsWith("-classpath ", StringComparison.Ordinal);
+            if (game.JvmArguments.Count == 0 || !hasClasspathFlag)
                 sbArgs.Append($"-cp \"{classpath}\" ");
 
             sbArgs.Append(game.MainClass).Append(" ");
@@ -383,7 +470,7 @@ namespace TsuruLauncher.Services
                 try
                 {
                     Log($"[PreLaunch] {preLaunchCommand}");
-                    var pre = Process.Start(new ProcessStartInfo("cmd.exe", "/c " + preLaunchCommand)
+                    using var pre = Process.Start(new ProcessStartInfo("cmd.exe", "/c " + preLaunchCommand)
                     {
                         WorkingDirectory = workingDir,
                         UseShellExecute = false,
@@ -393,13 +480,16 @@ namespace TsuruLauncher.Services
                     });
                     if (pre != null)
                     {
-                        string stdout = pre.StandardOutput.ReadToEnd();
-                        string stderr = pre.StandardError.ReadToEnd();
+                        // 并发异步读取 stdout/stderr，避免管道缓冲满导致永久死锁，并真正落实 30s 超时
+                        var outTask = pre.StandardOutput.ReadToEndAsync();
+                        var errTask = pre.StandardError.ReadToEndAsync();
                         if (!pre.WaitForExit(30000))
                         {
-                            Log("[PreLaunch] 超时 30s，继续启动");
+                            Log("[PreLaunch] 超时 30s，已终止并继续启动");
                             try { pre.Kill(true); } catch { }
                         }
+                        string stdout = outTask.Wait(1000) ? outTask.Result : string.Empty;
+                        string stderr = errTask.Wait(1000) ? errTask.Result : string.Empty;
                         if (!string.IsNullOrWhiteSpace(stdout)) Log("[PreLaunch][OUT] " + stdout.Trim());
                         if (!string.IsNullOrWhiteSpace(stderr)) Log("[PreLaunch][ERR] " + stderr.Trim());
                     }
@@ -431,7 +521,7 @@ namespace TsuruLauncher.Services
 
             var cmd = $"\"{psi.FileName}\" {psi.Arguments}";
             Log($"[CMD] {cmd}");
-            File.WriteAllText(Path.Combine(workingDir, "debug_launch_cmd.txt"), cmd);
+            try { File.WriteAllText(Path.Combine(workingDir, "debug_launch_cmd.txt"), cmd); } catch { }
 
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
@@ -451,7 +541,7 @@ namespace TsuruLauncher.Services
             return process;
         }
 
-        private void WireProcessOutput(Process process, Action<string> Log)
+        private void WireProcessOutput(Process process, Action<string> Log, Action onClosed)
         {
             process.OutputDataReceived += (s, e) =>
             {
@@ -464,6 +554,7 @@ namespace TsuruLauncher.Services
             process.Exited += (s, e) =>
             {
                 try { Log($"[EXIT] Code={process.ExitCode}"); } catch { }
+                onClosed();
             };
 
             process.BeginOutputReadLine();

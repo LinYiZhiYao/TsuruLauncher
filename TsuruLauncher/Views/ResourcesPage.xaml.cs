@@ -50,11 +50,11 @@ namespace TsuruLauncher.Views
             // 全部按一次打日志 + 截图，方便定位 bug（用户的四个反馈都集中在这一页）。
             // TSURU_SELFTEST=collapsonly：只跑「收起 → 截图」，不污染其他步骤。
             // TSURU_SELFTEST=resourceslayout：网格列数（按分类）+ 网格/列表切换。
-            string selfTest = Environment.GetEnvironmentVariable("TSURU_SELFTEST");
+            string? selfTest = Environment.GetEnvironmentVariable("TSURU_SELFTEST");
             if (selfTest == "resourcespage" || selfTest == "collapsonly")
-                Loaded += async (_, __) => { await Task.Delay(2500).ConfigureAwait(true); Dispatcher.BeginInvoke(RunResourcesSelfTest, DispatcherPriority.Background); };
+                Loaded += async (_, __) => { await Task.Delay(2500).ConfigureAwait(true); _ = Dispatcher.BeginInvoke(RunResourcesSelfTest, DispatcherPriority.Background); };
             else if (selfTest == "resourceslayout")
-                Loaded += async (_, __) => { await Task.Delay(3500).ConfigureAwait(true); Dispatcher.BeginInvoke(RunLayoutSelfTest, DispatcherPriority.Background); };
+                Loaded += async (_, __) => { await Task.Delay(3500).ConfigureAwait(true); _ = Dispatcher.BeginInvoke(RunLayoutSelfTest, DispatcherPriority.Background); };
         }
 
         #region 内容切换动效（类别切换 / 搜索结果出现）
@@ -1247,7 +1247,9 @@ namespace TsuruLauncher.Views
                                 }
                                 // 顺便量一个图标的实际位置，看看跟按钮差多远
                                 RadioButton? firstIcon = null;
-                                foreach (var rb in FindVisualChildren<RadioButton>(SidebarCard ?? (DependencyObject)ResourcesRoot))
+                                DependencyObject? searchRoot = (DependencyObject?)SidebarCard ?? ResourcesRoot;
+                                if (searchRoot != null)
+                                foreach (var rb in FindVisualChildren<RadioButton>(searchRoot))
                                 {
                                     if (rb.Visibility == Visibility.Visible && rb.ActualWidth > 0)
                                     {

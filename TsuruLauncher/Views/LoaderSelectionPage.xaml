@@ -52,8 +52,8 @@
                                     <Grid>
                                         <Border x:Name="Bd" Background="Transparent" CornerRadius="10"/>
 
-                                        <!-- 悬停高亮：叠加层动画（原来 Setter 改 Background 是硬切） -->
-                                        <Border x:Name="HoverBd" CornerRadius="10" Background="#15FFFFFF"
+                                        <!-- 悬停高亮：叠加层动画（遵循主题玻璃画刷，浅/深模式都清晰） -->
+                                        <Border x:Name="HoverBd" CornerRadius="10" Background="{DynamicResource GlassHoverBrush}"
                                                 Opacity="0" IsHitTestVisible="False"/>
 
                                         <StackPanel Orientation="Horizontal" Margin="{TemplateBinding Padding}">
@@ -63,14 +63,14 @@
                                                 <TextBlock x:Name="DotNormal" Text="○" FontSize="12"
                                                            Foreground="{DynamicResource TextTertiaryBrush}"/>
                                                 <TextBlock x:Name="DotChecked" Text="●" FontSize="12" Opacity="0"
-                                                           Foreground="#00E676"/>
+                                                           Foreground="{DynamicResource AccentBrush}"/>
                                             </Grid>
 
                                             <Grid VerticalAlignment="Center">
                                                 <TextBlock x:Name="VerNormal" Text="{Binding Version}" FontSize="13"
                                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
                                                 <TextBlock x:Name="VerChecked" Text="{Binding Version}" FontSize="13" Opacity="0"
-                                                           Foreground="#00E676"/>
+                                                           Foreground="{DynamicResource AccentBrush}"/>
                                             </Grid>
 
                                             <TextBlock Text="{Binding Type}" FontSize="11" Margin="8,0,0,0"
@@ -136,7 +136,6 @@
             </Setter>
         </Style>
 
-        <DropShadowEffect x:Key="CardShadow" BlurRadius="30" ShadowDepth="4" Opacity="0.3" Color="Black"/>
     </Page.Resources>
 
     <Grid Background="Transparent">

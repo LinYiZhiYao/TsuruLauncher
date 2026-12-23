@@ -32,6 +32,7 @@
     <SolidColorBrush x:Key="BackgroundBrush" Color="#0C110F" po:Freeze="False"/>
     <SolidColorBrush x:Key="CardBrush" Color="#141B18" po:Freeze="False"/>
     <SolidColorBrush x:Key="PopoverBrush" Color="#1A221E" po:Freeze="False"/>
+    <SolidColorBrush x:Key="GlassShellBrush" Color="#D61A2029" po:Freeze="False"/>
     <SolidColorBrush x:Key="TopBarBrush" Color="#CC0C110F" po:Freeze="False"/>
     <SolidColorBrush x:Key="TileBrush" Color="#990C110F" po:Freeze="False"/>
 
@@ -69,17 +70,29 @@
     <SolidColorBrush x:Key="AccentBorderBrush" Color="#4D55C244" po:Freeze="False"/>
 
     <!-- Semantic Colors -->
-    <SolidColorBrush x:Key="WarningBrush" Color="#FACC15" po:Freeze="False"/>
-    <SolidColorBrush x:Key="DangerBrush" Color="#F87171" po:Freeze="False"/>
-    <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80" po:Freeze="False"/>
-    <SolidColorBrush x:Key="InfoBrush" Color="#38BDF8" po:Freeze="False"/>
+    <SolidColorBrush x:Key="WarningBrush" Color="#FACC15"/>
+    <SolidColorBrush x:Key="DangerBrush" Color="#F87171"/>
+    <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80"/>
+    <SolidColorBrush x:Key="InfoBrush" Color="#38BDF8"/>
 
-    <!-- ========== CORNER RADII ========== -->
-    <CornerRadius x:Key="RadiusXLarge">16</CornerRadius>
-    <CornerRadius x:Key="RadiusLarge">12</CornerRadius>
-    <CornerRadius x:Key="RadiusMedium">8</CornerRadius>
-    <CornerRadius x:Key="RadiusSmall">6</CornerRadius>
-    <CornerRadius x:Key="RadiusPill">12</CornerRadius>
-    <CornerRadius x:Key="RadiusCard">16</CornerRadius>
+    <!-- iOS 26 Liquid Glass Fallbacks (overridden by ThemeService at startup) -->
+    <SolidColorBrush x:Key="LiquidTopSheenBrush" Color="#33FFFFFF"/>
+    <SolidColorBrush x:Key="LiquidPillBrush" Color="#D01A222E"/>
+    <SolidColorBrush x:Key="LiquidAmbientBrush" Color="#1055C244"/>
+    <SolidColorBrush x:Key="LiquidAccentBrush" Color="#55C244"/>
+    <SolidColorBrush x:Key="LiquidAccentHoverBrush" Color="#6FD35C"/>
+    <SolidColorBrush x:Key="LiquidNavPillBrush" Color="#2E55C244"/>
+    <SolidColorBrush x:Key="LiquidPillBorderBrush" Color="#40FFFFFF"/>
+    <SolidColorBrush x:Key="GlassBorderSolidBrush" Color="#28FFFFFF"/>
+    <SolidColorBrush x:Key="SliderThumbBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="SliderThumbBorderBrush" Color="#4064748B"/>
+
+    <!-- ========== CORNER RADII (iOS 26 更大更温润的连续圆角梯度) ========== -->
+    <CornerRadius x:Key="RadiusXLarge">22</CornerRadius>
+    <CornerRadius x:Key="RadiusLarge">16</CornerRadius>
+    <CornerRadius x:Key="RadiusMedium">12</CornerRadius>
+    <CornerRadius x:Key="RadiusSmall">8</CornerRadius>
+    <CornerRadius x:Key="RadiusPill">18</CornerRadius>
+    <CornerRadius x:Key="RadiusCard">20</CornerRadius>
 
 </ResourceDictionary>

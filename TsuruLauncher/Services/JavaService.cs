@@ -30,12 +30,15 @@ namespace TsuruLauncher.Services
             }
 
             var installations = new List<JavaInstallation>();
-            var scannedPaths = new HashSet<string>();
+            var scannedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Scan Registry
-            ScanRegistryKey(Registry.LocalMachine.OpenSubKey(@"SOFTWARE\JavaSoft\Java Runtime Environment"), installations, scannedPaths);
-            ScanRegistryKey(Registry.LocalMachine.OpenSubKey(@"SOFTWARE\JavaSoft\JDK"), installations, scannedPaths);
-            ScanRegistryKey(Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\JavaSoft\Java Runtime Environment"), installations, scannedPaths);
+            // 1. Scan Registry (properly dispose handles)
+            using (var jreKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\JavaSoft\Java Runtime Environment"))
+                ScanRegistryKey(jreKey, installations, scannedPaths);
+            using (var jdkKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\JavaSoft\JDK"))
+                ScanRegistryKey(jdkKey, installations, scannedPaths);
+            using (var wowKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\JavaSoft\Java Runtime Environment"))
+                ScanRegistryKey(wowKey, installations, scannedPaths);
 
             // 2. Scan Common Paths
             var commonPaths = new[]
@@ -113,23 +116,50 @@ namespace TsuruLauncher.Services
             try
             {
                 var fileInfo = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
-                
-                // Heuristic for version if FileVersion is not standard
                 string version = fileInfo.ProductVersion ?? fileInfo.FileVersion ?? "Unknown";
-                
-                // Try to parse standard java versions like 1.8.0_20, 17.0.1, etc.
-                // For now, just return what we have
-                
+
                 return new JavaInstallation
                 {
                     Path = path,
                     Version = version,
-                    Is64Bit = path.Contains("Program Files") && !path.Contains("x86") // naive check
+                    Is64Bit = IsPe64Bit(path)
                 };
             }
             catch
             {
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// 直接读取 Windows PE 文件头的 Machine 字段判定 64/32 位，
+        /// 替代原本基于路径字符串 "Program Files" 的错误猜测。
+        /// </summary>
+        private static bool IsPe64Bit(string exePath)
+        {
+            try
+            {
+                using var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var br = new BinaryReader(fs);
+                if (fs.Length < 0x40 || br.ReadUInt16() != 0x5A4D) // "MZ"
+                    return !exePath.Contains("(x86)", StringComparison.OrdinalIgnoreCase);
+
+                fs.Seek(0x3C, SeekOrigin.Begin);
+                int peOffset = br.ReadInt32();
+                if (peOffset <= 0 || peOffset + 6 > fs.Length)
+                    return !exePath.Contains("(x86)", StringComparison.OrdinalIgnoreCase);
+
+                fs.Seek(peOffset, SeekOrigin.Begin);
+                if (br.ReadUInt32() != 0x00004550) // "PE\0\0"
+                    return !exePath.Contains("(x86)", StringComparison.OrdinalIgnoreCase);
+
+                ushort machine = br.ReadUInt16();
+                // 0x8664 = AMD64, 0xAA64 = ARM64, 0x0200 = IA64
+                return machine == 0x8664 || machine == 0xAA64 || machine == 0x0200;
+            }
+            catch
+            {
+                return !exePath.Contains("(x86)", StringComparison.OrdinalIgnoreCase);
             }
         }
 
@@ -198,23 +228,22 @@ namespace TsuruLauncher.Services
 
         public int GetMajorVersion(string version)
         {
+            if (string.IsNullOrWhiteSpace(version)) return 0;
             try
             {
-                if (version.StartsWith("1."))
+                if (version.StartsWith("1.", StringComparison.Ordinal))
                 {
-                    // 1.8.0_202 -> 8
-                    return int.Parse(version.Split('.')[1]);
+                    var m = System.Text.RegularExpressions.Regex.Match(version, @"^1\.(\d+)");
+                    if (m.Success && int.TryParse(m.Groups[1].Value, out int v)) return v;
                 }
                 else
                 {
-                    // 17.0.1 -> 17
-                    return int.Parse(version.Split('.')[0]);
+                    var m = System.Text.RegularExpressions.Regex.Match(version, @"^(\d+)");
+                    if (m.Success && int.TryParse(m.Groups[1].Value, out int v)) return v;
                 }
             }
-            catch
-            {
-                return 0;
-            }
+            catch { }
+            return 0;
         }
 
         public void ClearCache()

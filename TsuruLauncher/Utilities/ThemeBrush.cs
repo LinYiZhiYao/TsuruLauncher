@@ -14,7 +14,12 @@ namespace TsuruLauncher.Utilities
                 : (Application.Current.TryFindResource(key) as Brush) ?? (fallback ?? Brushes.Transparent);
 
         private static SolidColorBrush Solid(string key, Color fallback)
-            => Get(key) as SolidColorBrush ?? new SolidColorBrush(fallback);
+        {
+            if (Get(key) is SolidColorBrush scb) return scb;
+            var fb = new SolidColorBrush(fallback);
+            fb.Freeze();
+            return fb;
+        }
 
         public static SolidColorBrush TextPrimary => Solid("TextPrimaryBrush", Colors.Black);
         public static SolidColorBrush TextSecondary => Solid("TextSecondaryBrush", Colors.DimGray);
@@ -28,13 +33,17 @@ namespace TsuruLauncher.Utilities
         public static SolidColorBrush Warning => Solid("WarningBrush", Colors.Goldenrod);
         public static SolidColorBrush Success => Solid("SuccessBrush", Colors.SeaGreen);
         public static SolidColorBrush Info => Solid("InfoBrush", Colors.SkyBlue);
-        public static SolidColorBrush Border => Solid("GlassBorderBrush", Colors.LightGray);
+        public static Brush Border => Get("GlassBorderBrush", Brushes.LightGray);
+        public static Brush Floating => Get("SurfaceFloatingBrush", Surface3);
+        public static Brush LiquidAccent => Get("LiquidAccentBrush", Accent);
 
-        /// <summary>带透明度的强调色（用于 chip / 徽标底色）。</summary>
+        /// <summary>带透明度的强调色（用于 chip / 徽标底色，已冻结）。</summary>
         public static SolidColorBrush AccentAlpha(byte alpha)
         {
             var solid = Solid("AccentBrush", Colors.SeaGreen);
-            return new SolidColorBrush(Color.FromArgb(alpha, solid.Color.R, solid.Color.G, solid.Color.B));
+            var b = new SolidColorBrush(Color.FromArgb(alpha, solid.Color.R, solid.Color.G, solid.Color.B));
+            b.Freeze();
+            return b;
         }
     }
 }

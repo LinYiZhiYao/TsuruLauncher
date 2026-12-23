@@ -29,6 +29,12 @@ namespace TsuruLauncher.Services.Animation
         PopupOut,
         /// <summary>cubic-bezier(0.22, 1, 0.36, 1)。</summary>
         Sidebar,
+        /// <summary>iOS 26 标准物理弹簧。</summary>
+        LiquidSpring,
+        /// <summary>iOS 26 清脆弹性弹簧。</summary>
+        LiquidSpringSnappy,
+        /// <summary>iOS 26 果冻过冲弹簧。</summary>
+        LiquidSpringBouncy,
     }
 
     /// <summary>
@@ -614,20 +620,22 @@ namespace TsuruLauncher.Services.Animation
             public FrameworkElement? Host;
         }
 
-        /// <summary>解析结果缓存（条数封顶，避免长期持有元素引用）。</summary>
-        private static readonly Dictionary<FrameworkElement, HostMemo> _hostMemo =
-            new Dictionary<FrameworkElement, HostMemo>();
+        /// <summary>解析结果缓存（弱键表，元素回收自动释放，杜绝强引用泄漏）。</summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, HostMemo> _hostMemo = new();
 
         /// <summary>调试用：静态集合大小（排查「越用越卡」）。</summary>
         public static string DebugCounters =>
-            $"hostMemo={_hostMemo.Count} cacheHosts={_motionCacheHosts.Count}";
+            $"hostMemo=weak cacheHosts={_motionCacheHosts.Count}";
 
         private static void Remember(FrameworkElement root, double w, double h, FrameworkElement? host, double px)
         {
             try
             {
-                if (_hostMemo.Count > 24) _hostMemo.Clear();
-                _hostMemo[root] = new HostMemo { W = w, H = h, Host = host, HostPx = px };
+                var memo = _hostMemo.GetOrCreateValue(root);
+                memo.W = w;
+                memo.H = h;
+                memo.Host = host;
+                memo.HostPx = px;
             }
             catch { }
         }
@@ -979,88 +987,76 @@ namespace TsuruLauncher.Services.Animation
                 if (double.IsNaN(radius))
                     radius = fe is Border b ? b.CornerRadius.TopLeft : 12.0;
 
-                adorner = new HoverTintAdorner(fe, brush, radius, borderBrush, GetHoverTintBorderThickness(fe));
+                adorner = new HoverTintAdorner(fe, radius);
                 fe.SetValue(HoverTintAdornerProperty, adorner);
                 try { layer.Add(adorner); } catch { return; }
                 adorner.OwnerLayer = layer;
             }
 
-            double to = hover ? GetHoverTintOpacity(fe) : 0.0;
+            // ⚠ AdornerLayer 画在卡片内容**正上方**（前景层）：
+            //   旧实现拿 Opacity=1.0 的不透明 Surface/GlassHeavy 画刷叠在上面，hover 直接盖死卡片文字！
+            //   这里自动把实色/高不透明度前景叠加层钳制到通透微光（≤ 0.24），绝不遮挡文字，
+            //   同时保留柔和的液态玻璃提亮与描边高亮；并且直接动画 adorner.Opacity（GPU 合成，零逐帧 OnRender 重绘）。
+            double rawTo = hover ? GetHoverTintOpacity(fe) : 0.0;
+            double to = hover ? Math.Min(rawTo, 0.24) : 0.0;
             double ms = GetHoverTintMs(fe);
 
             if (!animate || !AxolotlMotion.FullMotionEnabled)
             {
-                adorner.BeginAnimation(HoverTintAdorner.TintOpacityProperty, null);
-                adorner.TintOpacity = to;
+                adorner.BeginAnimation(UIElement.OpacityProperty, null);
+                adorner.Opacity = to;
                 return;
             }
 
-            var anim = new DoubleAnimation(to, AxolotlMotion.Ms(ms)) { EasingFunction = AxolotlMotion.EaseInOut };
-            adorner.BeginAnimation(HoverTintAdorner.TintOpacityProperty, anim);
+            var anim = new DoubleAnimation(to, AxolotlMotion.Ms(ms)) { EasingFunction = AxolotlMotion.EaseOut };
+            adorner.BeginAnimation(UIElement.OpacityProperty, anim);
         }
 
-        /// <summary>AdornerLayer 上的圆角色块，只画、不参与命中测试、不影响布局。</summary>
+        /// <summary>
+        /// AdornerLayer 上的液态玻璃悬停提亮层：
+        /// - 直接动画 UIElement.Opacity（纯合成，零逐帧 InvalidateVisual）；
+        /// - 每次绘制实时从宿主读取 DynamicResource 画刷，切换深浅主题后立即可见、绝不残留旧色。
+        /// </summary>
         private sealed class HoverTintAdorner : Adorner
         {
-            public static readonly DependencyProperty TintOpacityProperty =
-                DependencyProperty.Register(nameof(TintOpacity), typeof(double), typeof(HoverTintAdorner),
-                    new PropertyMetadata(0.0, OnTintOpacityChanged));
-
-            public double TintOpacity
-            {
-                get => (double)GetValue(TintOpacityProperty);
-                set => SetValue(TintOpacityProperty, value);
-            }
-
-            private static void OnTintOpacityChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-                => ((HoverTintAdorner)d).InvalidateVisual();
-
-            private readonly Brush? _brush;
-            private readonly Brush? _borderBrush;
-            private readonly double _borderThickness;
             private readonly double _radius;
 
             /// <summary>加入时记住宿主层，元素 Unloaded 时才能精确摘除。</summary>
             public AdornerLayer? OwnerLayer;
 
-            public HoverTintAdorner(UIElement adorned, Brush? brush, double radius,
-                                    Brush? borderBrush = null, double borderThickness = 1.0) : base(adorned)
+            public HoverTintAdorner(UIElement adorned, double radius) : base(adorned)
             {
-                _brush = brush;
-                _borderBrush = borderBrush;
-                _borderThickness = borderThickness;
                 _radius = radius;
                 IsHitTestVisible = false;
+                Opacity = 0.0;
             }
 
             protected override void OnRender(DrawingContext drawingContext)
             {
-                double o = TintOpacity;
-                if (o <= 0.002) return;
-
                 var size = AdornedElement.RenderSize;
                 if (size.Width <= 0.5 || size.Height <= 0.5) return;
 
-                double r = Math.Max(0, Math.Min(_radius, Math.Min(size.Width, size.Height) / 2.0));
-                drawingContext.PushOpacity(o);
+                var brush = GetHoverTintBrush(AdornedElement);
+                var borderBrush = GetHoverTintBorderBrush(AdornedElement);
+                double borderThickness = GetHoverTintBorderThickness(AdornedElement);
+                if (brush == null && borderBrush == null) return;
 
-                // 描边要画在矩形内侧，否则会超出元素边界
-                double half = _borderBrush != null ? Math.Max(0, _borderThickness) / 2.0 : 0;
+                double r = Math.Max(0, Math.Min(_radius, Math.Min(size.Width, size.Height) / 2.0));
+                double half = borderBrush != null ? Math.Max(0, borderThickness) / 2.0 : 0;
                 var rect = half > 0
-                    ? new Rect(half, half, Math.Max(0, size.Width - _borderThickness),
-                                              Math.Max(0, size.Height - _borderThickness))
+                    ? new Rect(half, half, Math.Max(0, size.Width - borderThickness),
+                                              Math.Max(0, size.Height - borderThickness))
                     : new Rect(size);
 
                 Pen? pen = null;
-                if (_borderBrush != null && half > 0)
+                if (borderBrush != null && half > 0)
                 {
-                    pen = new Pen(_borderBrush, Math.Max(0.5, _borderThickness));
+                    pen = new Pen(borderBrush, Math.Max(0.5, borderThickness));
                     pen.Freeze();
                 }
 
-                drawingContext.DrawRoundedRectangle(_brush, pen, rect,
+                drawingContext.DrawRoundedRectangle(brush, pen, rect,
                     Math.Max(0, r - half), Math.Max(0, r - half));
-                drawingContext.Pop();
             }
         }
 
@@ -1176,8 +1172,11 @@ namespace TsuruLauncher.Services.Animation
                 ? s.PressScale
                 : (s.Hover && s.HoverScale > 0.0 ? s.HoverScale : 1.0);
 
-            double ms = s.Pressed ? GetPressScaleMs(fe) : GetHoverScaleMs(fe);
-            IEasingFunction ease = ToEase(s.Pressed ? GetPressScaleEase(fe) : GetHoverScaleEase(fe));
+            // 按下干脆快速（PressScaleMs），松手/悬停走 iOS 26 物理弹簧回弹
+            double ms = s.Pressed ? GetPressScaleMs(fe) : Math.Max(GetHoverScaleMs(fe), 220.0);
+            IEasingFunction ease = s.Pressed
+                ? ToEase(GetPressScaleEase(fe))
+                : (GetHoverScaleEase(fe) == MotionEase.EaseInOut ? AxolotlMotion.LiquidSpringSnappy : ToEase(GetHoverScaleEase(fe)));
 
             var scale = MotionVisuals.EnsureScale(fe);
             if (!animate || !AxolotlMotion.FullMotionEnabled)
@@ -1189,9 +1188,6 @@ namespace TsuruLauncher.Services.Animation
                 return;
             }
 
-            // 【同 PageTransition.PlayMotion 的根因修复】Storyboard.SetTarget 指向 ScaleTransform
-            // （Freezable）时动画不生效 —— 改成对 Transform 直接 BeginAnimation。
-            // 默认 FillBehavior.HoldEnd 会把缩放保持在终态，所以不需要额外的 Completed 归位。
             var anim = new DoubleAnimation(target, AxolotlMotion.Ms(ms)) { EasingFunction = ease };
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
@@ -1269,6 +1265,9 @@ namespace TsuruLauncher.Services.Animation
             MotionEase.PopupIn => AxolotlMotion.PopupInEase,
             MotionEase.PopupOut => AxolotlMotion.PopupOutEase,
             MotionEase.Sidebar => AxolotlMotion.SidebarEase,
+            MotionEase.LiquidSpring => AxolotlMotion.LiquidSpring,
+            MotionEase.LiquidSpringSnappy => AxolotlMotion.LiquidSpringSnappy,
+            MotionEase.LiquidSpringBouncy => AxolotlMotion.LiquidSpringBouncy,
             _ => AxolotlMotion.EaseInOut,
         };
 

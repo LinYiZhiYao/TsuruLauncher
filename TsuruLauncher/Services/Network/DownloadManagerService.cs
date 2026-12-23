@@ -36,7 +36,18 @@ namespace TsuruLauncher.Services.Network
             _speedTimer = new System.Windows.Threading.DispatcherTimer();
             _speedTimer.Interval = TimeSpan.FromSeconds(1);
             _speedTimer.Tick += SpeedTimer_Tick;
-            _speedTimer.Start();
+            // 按需启停：空闲时零定时器唤醒开销，只在有活跃下载任务时运行
+        }
+
+        private void EnsureSpeedTimerRunning()
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(EnsureSpeedTimerRunning));
+                return;
+            }
+            if (!_speedTimer.IsEnabled) _speedTimer.Start();
         }
 
         private void SpeedTimer_Tick(object? sender, EventArgs e)
@@ -85,16 +96,24 @@ namespace TsuruLauncher.Services.Network
                 TotalRemainingFiles = 0;
             }
 
-            AnyActiveTasks = ActiveTasks.Any(t => !t.IsCompleted && !t.IsFailed);
+            AnyActiveTasks = activeTaskCount > 0;
+            if (!AnyActiveTasks && _speedTimer.IsEnabled)
+            {
+                _speedTimer.Stop();
+            }
         }
 
         // ObservableCollection must only be touched on the UI thread
         private void AddTask(DownloadTask task)
         {
             if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
-                Application.Current.Dispatcher.Invoke(() => ActiveTasks.Add(task));
+                Application.Current.Dispatcher.Invoke(() => { ActiveTasks.Add(task); AnyActiveTasks = true; EnsureSpeedTimerRunning(); });
             else
+            {
                 ActiveTasks.Add(task);
+                AnyActiveTasks = true;
+                EnsureSpeedTimerRunning();
+            }
         }
 
         public void EnqueueTask(DownloadTask task) => AddTask(task);
@@ -172,14 +191,19 @@ namespace TsuruLauncher.Services.Network
             }
             catch (Exception ex)
             {
+                if (task.Cts.IsCancellationRequested)
+                {
+                    task.Status = "已取消";
+                    task.IsFailed = true;
+                    return;
+                }
+
                 // Auto-Fallback Logic for Network/Server Errors
-                // If we are using a mirror (not Official) and encounter an error, try switching to Official source.
                 if (source != "Official")
                 {
                     task.Status = $"镜像源异常 ({ex.Message})，正在切换至官方源重试...";
-                    await Task.Delay(2000); // Give user time to read status
+                    try { await Task.Delay(1500, task.Cts.Token); } catch (OperationCanceledException) { task.Status = "已取消"; task.IsFailed = true; return; }
                     
-                    // Recursive retry with Official source
                     await AttemptDownloadAsync(task, version, loaderChoice, "Official");
                     return;
                 }
@@ -336,7 +360,7 @@ namespace TsuruLauncher.Services.Network
                     foreach (var obj in (JObject)objects)
                     {
                         string hash = obj.Value?["hash"]?.ToString() ?? "";
-                        if (string.IsNullOrEmpty(hash)) continue;
+                        if (hash.Length < 2) continue;
 
                         string assetUrl = ReplaceSource(
                             $"https://resources.download.minecraft.net/{hash[..2]}/{hash}", 
@@ -572,8 +596,10 @@ namespace TsuruLauncher.Services.Network
 
         public void RetryFailed()
         {
+            bool anyRetried = false;
             foreach (var task in ActiveTasks.Where(t => t.IsFailed).ToList())
             {
+                anyRetried = true;
                 task.Cts = new CancellationTokenSource();
                 task.IsFailed = false;
                 task.ErrorMessage = string.Empty;
@@ -608,6 +634,7 @@ namespace TsuruLauncher.Services.Network
                     task.ErrorMessage = "该任务缺少重试信息，无法自动重试";
                 }
             }
+            if (anyRetried) EnsureSpeedTimerRunning();
         }
 
         public async Task EnqueueGameDownloadWithLoader(DownloadableVersion version, string loaderChoice, string loaderVersion, string source)
@@ -683,10 +710,17 @@ namespace TsuruLauncher.Services.Network
             }
             catch (Exception ex)
             {
+                if (task.Cts.IsCancellationRequested)
+                {
+                    task.Status = "已取消";
+                    task.IsFailed = true;
+                    return;
+                }
+
                 if (source != "Official")
                 {
                     task.Status = $"镜像源异常 ({ex.Message})，正在切换至官方源重试...";
-                    await Task.Delay(2000);
+                    try { await Task.Delay(1500, task.Cts.Token); } catch (OperationCanceledException) { task.Status = "已取消"; task.IsFailed = true; return; }
                     await AttemptDownloadWithLoaderAsync(task, version, loaderChoice, loaderVersion, "Official");
                     return;
                 }

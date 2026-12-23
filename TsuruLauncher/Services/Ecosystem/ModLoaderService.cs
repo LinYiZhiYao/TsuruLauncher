@@ -65,9 +65,10 @@ namespace TsuruLauncher.Services.Ecosystem
                     // otherwise fall back to the maven layout. Mojang-hosted libraries carry no
                     // "url" field, so default to libraries.minecraft.net (NOT maven.fabricmc.net).
                     var artifactToken = downloadsToken?["artifact"];
-                    if (artifactToken != null && !string.IsNullOrEmpty(artifactToken["path"]?.ToString()))
+                    string? artifactPath = artifactToken?["path"]?.ToString();
+                    if (artifactToken != null && !string.IsNullOrEmpty(artifactPath))
                     {
-                        string p = artifactToken["path"].ToString();
+                        string p = artifactPath;
                         string artifactUrl = artifactToken["url"]?.ToString() ?? "";
                         if (string.IsNullOrEmpty(artifactUrl)) artifactUrl = (lib["url"]?.ToString() ?? "https://libraries.minecraft.net/") + p;
                         string destPath = Path.Combine(dotMinecraftPath, "libraries", p);
@@ -113,9 +114,10 @@ namespace TsuruLauncher.Services.Ecosystem
                     {
                         var classifiers = downloadsToken?["classifiers"] as JObject;
                         var classToken = classifiers?[classifier];
-                        if (classToken != null && !string.IsNullOrEmpty(classToken["path"]?.ToString()))
+                        string? classPath = classToken?["path"]?.ToString();
+                        if (classToken != null && !string.IsNullOrEmpty(classPath))
                         {
-                            string p = classToken["path"].ToString();
+                            string p = classPath;
                             string classifierUrl = classToken["url"]?.ToString() ?? "";
                             if (string.IsNullOrEmpty(classifierUrl)) classifierUrl = (lib["url"]?.ToString() ?? "https://libraries.minecraft.net/") + p;
                             string destPath = Path.Combine(dotMinecraftPath, "libraries", p);

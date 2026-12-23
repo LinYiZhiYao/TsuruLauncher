@@ -92,35 +92,65 @@
                Placement="Bottom" PlacementTarget="{Binding ElementName=Trigger}"
                VerticalOffset="6"
                IsOpen="{Binding IsOpen, ElementName=Root, Mode=TwoWay}">
-            <Border CornerRadius="14" MinWidth="180" MaxHeight="330" Margin="0,0,10,10"
-                    Background="{DynamicResource SurfaceFloatingBrush}"
-                    BorderBrush="{DynamicResource GlassMediumBrush}" BorderThickness="1">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="22" ShadowDepth="4" Direction="270" Opacity="0.28" Color="#000000"/>
-                </Border.Effect>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                              Padding="5" Template="{DynamicResource GlassScrollViewer}">
-                    <StackPanel>
-                        <!-- 搜索框（美西螈 MultiSelect 的 searchable 属性）：
-                             候选超过阈值时自动出现 —— 拉全量版本后 Fabric API 有 800+ 项，
-                             没有搜索基本没法用。 -->
-                        <Border x:Name="SearchWrap" Visibility="Collapsed" Margin="4,4,4,6">
-                            <Grid>
-                                <TextBox x:Name="SearchBox" FontSize="12" Height="32" Padding="12,5"
-                                         TextChanged="SearchBox_TextChanged"
-                                         Style="{DynamicResource iOS26.SearchBox}"/>
-                                <TextBlock x:Name="SearchHint" Text="搜索…" FontSize="12"
-                                           Margin="34,0,0,0" VerticalAlignment="Center"
-                                           IsHitTestVisible="False"
-                                           Foreground="{DynamicResource TextTertiaryBrush}"/>
-                            </Grid>
+            <Border CornerRadius="16" MinWidth="196" MaxHeight="340" Margin="2,2,6,8"
+                    Background="{DynamicResource SurfaceDropdownBrush}"
+                    BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1.2"
+                    ClipToBounds="True">
+                <Grid>
+                    <!-- 顶部液态玻璃折射光带（无 DropShadowEffect） -->
+                    <Border VerticalAlignment="Top" Height="20" CornerRadius="16,16,0,0"
+                            Background="{DynamicResource LiquidTopSheenBrush}" Opacity="0.6" IsHitTestVisible="False"/>
+                    <Grid Margin="5">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- 搜索框：直接使用 iOS26.SearchBox 的 Tag 占位提示，消灭叠字 -->
+                        <Border x:Name="SearchWrap" Grid.Row="0" Visibility="Collapsed" Margin="3,3,3,6">
+                            <TextBox x:Name="SearchBox" FontSize="12" Height="32" Padding="10,5"
+                                     Tag="搜索…"
+                                     TextChanged="SearchBox_TextChanged"
+                                     Style="{DynamicResource iOS26.SearchBox}"/>
                         </Border>
 
-                        <TextBlock x:Name="EmptyHint" Text="没有可筛选的项" FontSize="12"
+                        <TextBlock x:Name="EmptyHint" Grid.Row="1" Text="没有可筛选的项" FontSize="12"
                                    Foreground="{DynamicResource TextTertiaryBrush}" Margin="9,8,9,8"
                                    Visibility="Collapsed"/>
-                        <ItemsControl x:Name="OptionList">
-                            <ItemsControl.ItemTemplate>
+
+                        <!-- 虚拟化列表：800+ MC 版本展开零卡顿 -->
+                        <ListBox x:Name="OptionList" Grid.Row="2"
+                                 Background="Transparent" BorderThickness="0"
+                                 MaxHeight="240"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.CanContentScroll="True"
+                                 VirtualizingStackPanel.IsVirtualizing="True"
+                                 VirtualizingStackPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <VirtualizingStackPanel/>
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="Margin" Value="0"/>
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Setter Property="Focusable" Value="False"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter/>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <ToggleButton Style="{StaticResource RowStyle}"
                                                   IsChecked="{Binding IsSelected, Mode=TwoWay}">
@@ -140,17 +170,17 @@
                                         </Grid>
                                     </ToggleButton>
                                 </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
 
-                        <!-- 底部插槽（美西螈游戏版本下拉底部的「Show all versions」开关） -->
-                        <Border x:Name="FooterWrap" Visibility="Collapsed" Margin="4,4,4,0"
-                                BorderThickness="0,1,0,0" BorderBrush="{DynamicResource GlassLightBrush}">
+                        <!-- 底部插槽 -->
+                        <Border x:Name="FooterWrap" Grid.Row="3" Visibility="Collapsed" Margin="4,4,4,0"
+                                BorderThickness="0,1,0,0" BorderBrush="{DynamicResource GlassBorderSolidBrush}">
                             <ContentPresenter x:Name="FooterHost" Content="{Binding Footer, ElementName=Root}"
                                               Margin="5,6,5,4"/>
                         </Border>
-                    </StackPanel>
-                </ScrollViewer>
+                    </Grid>
+                </Grid>
             </Border>
         </Popup>
     </Grid>

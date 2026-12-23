@@ -10,6 +10,9 @@ namespace TsuruLauncher.Views
 {
     public partial class SettingsPage : Page
     {
+        private bool _syncingThemeControls;
+        private System.Windows.Threading.DispatcherTimer? _glassApplyTimer;
+
         public SettingsPage()
         {
             InitializeComponent();
@@ -86,6 +89,34 @@ namespace TsuruLauncher.Views
             // Initialize PCL-style memory settings
             UpdateSystemMemoryInfo();
             UpdateMemorySlidersState();
+            UpdateTokenStatus();
+        }
+
+        private void UpdateTokenStatus()
+        {
+            if (TokenStatusText == null) return;
+            var acc = (DataContext as MainViewModel)?.AccountManager?.CurrentAccount;
+            if (acc == null)
+            {
+                TokenStatusText.Text = "未登录";
+                TokenStatusText.Foreground = Utilities.ThemeBrush.TextTertiary;
+                return;
+            }
+            switch (acc.Type)
+            {
+                case Models.AccountType.Microsoft:
+                    TokenStatusText.Text = string.IsNullOrEmpty(acc.AccessToken) ? "令牌已失效" : "微软正版 · 有效";
+                    TokenStatusText.Foreground = string.IsNullOrEmpty(acc.AccessToken) ? Utilities.ThemeBrush.Warning : Utilities.ThemeBrush.Success;
+                    break;
+                case Models.AccountType.Yggdrasil:
+                    TokenStatusText.Text = string.IsNullOrEmpty(acc.AccessToken) ? "令牌缺失" : "外置登录 · 有效";
+                    TokenStatusText.Foreground = string.IsNullOrEmpty(acc.AccessToken) ? Utilities.ThemeBrush.Warning : Utilities.ThemeBrush.Success;
+                    break;
+                default:
+                    TokenStatusText.Text = "离线账户（无需令牌）";
+                    TokenStatusText.Foreground = Utilities.ThemeBrush.TextSecondary;
+                    break;
+            }
         }
 
         /// <summary>Pushes the saved mode/accent into the controls (no side effects).</summary>
@@ -94,46 +125,81 @@ namespace TsuruLauncher.Views
             if (DataContext is not ViewModels.MainViewModel vm) return;
             var cfg = vm.ConfigService.Settings;
 
-            var mode = Services.ThemeService.ParseMode(cfg.ThemeMode);
-            ModeLightRadio.IsChecked = mode == Services.ThemeMode.Light;
-            ModeDarkRadio.IsChecked = mode == Services.ThemeMode.Dark;
-            ModeOledRadio.IsChecked = mode == Services.ThemeMode.Oled;
-
-            bool followSystem = string.Equals(cfg.AccentColor, Services.ThemeService.SystemAccentKey,
-                StringComparison.OrdinalIgnoreCase);
-            SystemAccentCheck.IsChecked = followSystem;
-
-            if (!followSystem && cfg.AccentColor.StartsWith("#", StringComparison.Ordinal))
+            _syncingThemeControls = true;
+            try
             {
-                CustomAccentBox.Text = cfg.AccentColor;
-                AccentList.SelectedItem = null;
+                var mode = Services.ThemeService.ParseMode(cfg.ThemeMode);
+                ModeLightRadio.IsChecked = mode == Services.ThemeMode.Light;
+                ModeDarkRadio.IsChecked = mode == Services.ThemeMode.Dark;
+                ModeOledRadio.IsChecked = mode == Services.ThemeMode.Oled;
+
+                bool followSystem = string.Equals(cfg.AccentColor, Services.ThemeService.SystemAccentKey,
+                    StringComparison.OrdinalIgnoreCase);
+                SystemAccentCheck.IsChecked = followSystem;
+
+                if (!followSystem && cfg.AccentColor.StartsWith("#", StringComparison.Ordinal))
+                {
+                    CustomAccentBox.Text = cfg.AccentColor;
+                    AccentList.SelectedItem = null;
+                }
+                else
+                {
+                    AccentList.SelectedItem = Services.ThemeService.AccentPresets
+                        .FirstOrDefault(a => string.Equals(a.Key, cfg.AccentColor, StringComparison.OrdinalIgnoreCase))
+                        ?? Services.ThemeService.AccentPresets[0];
+                }
+
+                if (GlassTransparencySlider != null)
+                    GlassTransparencySlider.Value = Math.Clamp(cfg.GlassTransparency, 0.0, 1.0);
+                if (SpecularHighlightToggle != null)
+                    SpecularHighlightToggle.IsChecked = cfg.EnableSpecularHighlight;
             }
-            else
+            finally
             {
-                AccentList.SelectedItem = Services.ThemeService.AccentPresets
-                    .FirstOrDefault(a => string.Equals(a.Key, cfg.AccentColor, StringComparison.OrdinalIgnoreCase))
-                    ?? Services.ThemeService.AccentPresets[0];
+                _syncingThemeControls = false;
             }
         }
 
         /// <summary>Applies the current control state and persists it.</summary>
         private void ApplyThemeSettings()
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || _syncingThemeControls) return;
             if (DataContext is not ViewModels.MainViewModel vm) return;
 
             string mode = ModeLightRadio.IsChecked == true ? "light"
                         : ModeOledRadio.IsChecked == true ? "oled"
                         : "dark";
-            string accent = SystemAccentCheck.IsChecked == true
-                ? Services.ThemeService.SystemAccentKey
-                : (AccentList.SelectedItem as Services.AccentSwatch)?.Key ?? "green";
 
-            Services.ThemeService.Apply(mode, accent);
+            string accent;
+            if (SystemAccentCheck.IsChecked == true)
+            {
+                accent = Services.ThemeService.SystemAccentKey;
+            }
+            else if (AccentList.SelectedItem is Services.AccentSwatch sw)
+            {
+                accent = sw.Key;
+            }
+            else
+            {
+                // 保留当前有效的自定义十六进制强调色，切深浅模式时不丢失
+                string custom = (CustomAccentBox.Text ?? string.Empty).Trim();
+                accent = System.Text.RegularExpressions.Regex.IsMatch(custom, "^#[0-9a-fA-F]{6}$")
+                    ? custom
+                    : (vm.ConfigService.Settings.AccentColor?.StartsWith("#") == true
+                        ? vm.ConfigService.Settings.AccentColor
+                        : "green");
+            }
+
+            double glass = GlassTransparencySlider != null
+                ? Math.Clamp(GlassTransparencySlider.Value, 0.0, 1.0)
+                : vm.ConfigService.Settings.GlassTransparency;
+
+            Services.ThemeService.Apply(mode, accent, glass);
 
             vm.ConfigService.Settings.ThemeMode = mode;
             vm.ConfigService.Settings.AccentColor = accent;
-            vm.ConfigService.SaveConfig();
+            vm.ConfigService.Settings.GlassTransparency = glass;
+            vm.ConfigService.SaveConfigDebounced();
         }
 
         private async void DownloadJavaRuntime_Click(object sender, RoutedEventArgs e)
@@ -177,24 +243,40 @@ namespace TsuruLauncher.Views
             }
         }
 
-        private void ThemeMode_Checked(object sender, RoutedEventArgs e) => ApplyThemeSettings();
+        private void ThemeMode_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_syncingThemeControls) return;
+            ApplyThemeSettings();
+        }
 
         private void AccentList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_syncingThemeControls || !IsLoaded) return;
             if (AccentList.SelectedItem != null)
             {
-                CustomAccentBox.Text = string.Empty;
-                if (SystemAccentCheck != null) SystemAccentCheck.IsChecked = false;
+                _syncingThemeControls = true;
+                try
+                {
+                    CustomAccentBox.Text = string.Empty;
+                    if (SystemAccentCheck != null) SystemAccentCheck.IsChecked = false;
+                }
+                finally { _syncingThemeControls = false; }
             }
             ApplyThemeSettings();
         }
 
         private void SystemAccent_Changed(object sender, RoutedEventArgs e)
         {
+            if (_syncingThemeControls || !IsLoaded) return;
             if (SystemAccentCheck.IsChecked == true)
             {
-                AccentList.SelectedItem = null;
-                CustomAccentBox.Text = string.Empty;
+                _syncingThemeControls = true;
+                try
+                {
+                    AccentList.SelectedItem = null;
+                    CustomAccentBox.Text = string.Empty;
+                }
+                finally { _syncingThemeControls = false; }
             }
             ApplyThemeSettings();
         }
@@ -214,21 +296,34 @@ namespace TsuruLauncher.Views
                         : ModeOledRadio.IsChecked == true ? "oled"
                         : "dark";
 
-            Services.ThemeService.Apply(mode, hex);
+            _syncingThemeControls = true;
+            try
+            {
+                SystemAccentCheck.IsChecked = false;
+                AccentList.SelectedItem = null;
+                CustomAccentBox.Text = hex;
+            }
+            finally
+            {
+                _syncingThemeControls = false;
+            }
+
+            double glass = GlassTransparencySlider != null
+                ? Math.Clamp(GlassTransparencySlider.Value, 0.0, 1.0)
+                : vm.ConfigService.Settings.GlassTransparency;
+
+            Services.ThemeService.Apply(mode, hex, glass);
             vm.ConfigService.Settings.ThemeMode = mode;
             vm.ConfigService.Settings.AccentColor = hex;
-            vm.ConfigService.SaveConfig();
-
-            SystemAccentCheck.IsChecked = false;
-            AccentList.SelectedItem = null;
-            CustomAccentBox.Text = hex;
+            vm.ConfigService.Settings.GlassTransparency = glass;
+            vm.ConfigService.SaveConfigDebounced();
         }
 
         private void CurseForgeKey_Changed(object sender, TextChangedEventArgs e)
         {
-            if (DataContext is not ViewModels.MainViewModel vm) return;
+            if (!IsLoaded || DataContext is not ViewModels.MainViewModel vm) return;
             vm.ConfigService.Settings.CurseForgeApiKey = (CurseForgeKeyBox.Text ?? string.Empty).Trim();
-            vm.ConfigService.SaveConfig();
+            vm.ConfigService.SaveConfigDebounced();
         }
 
         private void OpenCurseForgeConsole_Click(object sender, RoutedEventArgs e)
@@ -273,9 +368,10 @@ namespace TsuruLauncher.Views
             try
             {
                 YggdrasilStatusText.Text = "正在登录...";
-                await vm.AccountManager.LoginYggdrasil(server, user, pass);
+                await vm.LoginYggdrasilAsync(server, user, pass);
                 YggdrasilStatusText.Text = "登录成功";
                 YggdrasilPassBox.Password = string.Empty;
+                UpdateTokenStatus();
                 iOS26Dialog.Show("外置登录成功，已切换到该账号。", "成功", DialogIcon.Success);
             }
             catch (System.Exception ex)
@@ -287,9 +383,9 @@ namespace TsuruLauncher.Views
 
         private void ShowLaunchLog_Changed(object sender, RoutedEventArgs e)
         {
-            if (DataContext is not ViewModels.MainViewModel vm) return;
+            if (!IsLoaded || DataContext is not ViewModels.MainViewModel vm) return;
             vm.ConfigService.Settings.ShowLaunchLog = ShowLaunchLogToggle.IsChecked == true;
-            vm.ConfigService.SaveConfig();
+            vm.ConfigService.SaveConfigDebounced();
         }
 
         private void OpenLaunchLog_Click(object sender, RoutedEventArgs e)
@@ -301,11 +397,11 @@ namespace TsuruLauncher.Views
         private void AddOfflineAccount_Click(object sender, RoutedEventArgs e)
         {
             var username = OfflineUsernameBox.Text;
-            if (!string.IsNullOrWhiteSpace(username))
+            if (!string.IsNullOrWhiteSpace(username) && DataContext is ViewModels.MainViewModel vm)
             {
-                var vm = DataContext as ViewModels.MainViewModel;
-                vm?.AccountManager.LoginOffline(username);
+                vm.LoginOffline(username);
                 OfflineUsernameBox.Text = string.Empty;
+                UpdateTokenStatus();
             }
         }
 
@@ -315,11 +411,16 @@ namespace TsuruLauncher.Views
             {
                 var vm = DataContext as MainViewModel;
                 if (vm == null) return;
-                await vm.AccountManager.LoginMicrosoft();
+                await vm.LoginMicrosoftAsync();
+                UpdateTokenStatus();
+            }
+            catch (OperationCanceledException)
+            {
+                Utilities.Logger.LogInfo("[Account] Microsoft 登录已取消");
             }
             catch (System.Exception ex)
             {
-                iOS26Dialog.Show($"Login Failed: {ex.Message}", "错误", DialogIcon.Error);
+                iOS26Dialog.Show($"登录失败: {ex.Message}", "错误", DialogIcon.Error);
             }
         }
 
@@ -431,35 +532,44 @@ namespace TsuruLauncher.Views
                 {
                     if (DataContext is MainViewModel vm)
                     {
-                        vm.AccountManager.RemoveAccount(account);
+                        vm.RemoveAccount(account);
+                        UpdateTokenStatus();
                     }
                 }
             }
         }
 
-        private void BrowseGamePath_Click(object sender, RoutedEventArgs e)
+        private async void BrowseGamePath_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog
+            try
             {
-                Title = "Select Minecraft folder (choose any file in the folder)",
-                ValidateNames = false,
-                CheckFileExists = false,
-                CheckPathExists = true,
-                FileName = "Folder Selection"
-            };
-
-            if (dialog.ShowDialog() == true)
-            {
-                var folderPath = Path.GetDirectoryName(dialog.FileName);
-                if (!string.IsNullOrEmpty(folderPath))
+                var dialog = new Microsoft.Win32.OpenFileDialog
                 {
-                    GamePathBox.Text = folderPath;
-                    if (DataContext is ViewModels.MainViewModel vm)
+                    Title = "选择 .minecraft 游戏目录（选中目录内任意文件或直接点打开）",
+                    ValidateNames = false,
+                    CheckFileExists = false,
+                    CheckPathExists = true,
+                    FileName = "Folder Selection"
+                };
+
+                if (dialog.ShowDialog() == true)
+                {
+                    var folderPath = Path.GetDirectoryName(dialog.FileName);
+                    if (!string.IsNullOrEmpty(folderPath))
                     {
-                        vm.ConfigService.Settings.GamePath = folderPath;
-                        vm.ConfigService.SaveConfig();
+                        GamePathBox.Text = folderPath;
+                        if (DataContext is ViewModels.MainViewModel vm)
+                        {
+                            vm.ConfigService.Settings.GamePath = folderPath;
+                            vm.ConfigService.SaveConfigDebounced();
+                            await vm.LoadVersionsAsync();
+                        }
                     }
                 }
+            }
+            catch (Exception ex)
+            {
+                Utilities.Logger.LogError(ex, "BrowseGamePath");
             }
         }
 
@@ -480,42 +590,50 @@ namespace TsuruLauncher.Views
                 if (DataContext is ViewModels.MainViewModel vm)
                 {
                     vm.ConfigService.Settings.JavaPath = path;
-                    vm.ConfigService.SaveConfig();
+                    vm.ConfigService.SaveConfigDebounced();
                 }
             }
         }
 
-        private void JavaAutoSearchCombo_DropDownOpened(object? sender, EventArgs e)
+        private async void JavaAutoSearchCombo_DropDownOpened(object? sender, EventArgs e)
         {
-            var combo = sender as ComboBox;
-            if (combo == null) return;
-
-            var javaService = new TsuruLauncher.Services.JavaService();
-            javaService.ClearCache();
-            var installations = javaService.FindInstallations();
+            if (sender is not ComboBox combo) return;
 
             combo.Items.Clear();
-            if (installations.Any())
+            combo.Items.Add(new ComboBoxItem { Content = "正在扫描本机 Java 运行时…", IsEnabled = false });
+
+            try
             {
-                foreach (var inst in installations)
+                var installations = await System.Threading.Tasks.Task.Run(() =>
                 {
-                    string bitTag = inst.Is64Bit ? "64-bit" : "32-bit";
-                    var item = new ComboBoxItem
+                    var javaService = new TsuruLauncher.Services.JavaService();
+                    javaService.ClearCache();
+                    return javaService.FindInstallations();
+                });
+
+                combo.Items.Clear();
+                if (installations.Any())
+                {
+                    foreach (var inst in installations)
                     {
-                        Content = $"{inst.Version} ({bitTag}) — {inst.Path}",
-                        Tag = inst
-                    };
-                    combo.Items.Add(item);
+                        string bitTag = inst.Is64Bit ? "64-bit" : "32-bit";
+                        combo.Items.Add(new ComboBoxItem
+                        {
+                            Content = $"{inst.Version} ({bitTag}) — {inst.Path}",
+                            Tag = inst
+                        });
+                    }
+                }
+                else
+                {
+                    combo.Items.Add(new ComboBoxItem { Content = "未找到 Java 安装", IsEnabled = false });
                 }
             }
-            else
+            catch (Exception ex)
             {
-                var item = new ComboBoxItem
-                {
-                    Content = "未找到 Java 安装",
-                    IsEnabled = false
-                };
-                combo.Items.Add(item);
+                Utilities.Logger.LogError(ex, "JavaAutoSearch");
+                combo.Items.Clear();
+                combo.Items.Add(new ComboBoxItem { Content = "扫描失败", IsEnabled = false });
             }
         }
 
@@ -531,16 +649,22 @@ namespace TsuruLauncher.Views
             if (DataContext is ViewModels.MainViewModel vm)
             {
                 vm.ConfigService.Settings.JavaPath = inst.Path;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
-        private void UpdateJavaVersionInfo(string javaPath)
+        private async void UpdateJavaVersionInfo(string javaPath)
         {
+            JavaVersionText.Text = "正在检测 Java 版本…";
+            JavaVersionText.Foreground = Utilities.ThemeBrush.TextTertiary;
             try
             {
-                var javaService = new TsuruLauncher.Services.JavaService();
-                var info = javaService.GetJavaInfo(javaPath);
+                var info = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var javaService = new TsuruLauncher.Services.JavaService();
+                    return javaService.GetJavaInfo(javaPath);
+                });
+
                 if (info != null)
                 {
                     string bitTag = info.Is64Bit ? "64-bit" : "32-bit";
@@ -548,14 +672,14 @@ namespace TsuruLauncher.Views
                 }
                 else
                 {
-                    JavaVersionText.Text = "✓ Java detected";
+                    JavaVersionText.Text = "✓ 已检测到 Java";
                 }
 
                 JavaVersionText.Foreground = Utilities.ThemeBrush.Success;
             }
             catch
             {
-                JavaVersionText.Text = "⚠️ Unable to detect version";
+                JavaVersionText.Text = "⚠️ 无法检测版本";
                 JavaVersionText.Foreground = Utilities.ThemeBrush.Warning;
             }
         }
@@ -564,11 +688,11 @@ namespace TsuruLauncher.Views
         {
             UpdateMemoryValueText();
 
-            // Persist memory setting
+            // Persist memory setting (debounced, never blocks slider drag)
             if (IsLoaded && DataContext is ViewModels.MainViewModel vm)
             {
                 vm.ConfigService.Settings.MaxRam = (int)MemorySlider.Value;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -580,13 +704,12 @@ namespace TsuruLauncher.Views
                 vm.ConfigService.Settings.AutoDetectMemory = true;
                 MemorySlider.IsEnabled = false;
 
-                // Auto-detect and set recommended memory
                 long totalMem = TsuruLauncher.Services.LaunchService.GetTotalSystemMemoryMB();
                 long recommended = totalMem * 50 / 100;
                 recommended = Math.Max(1024, Math.Min(recommended, totalMem - 1024));
                 MemorySlider.Value = Math.Max(2048, recommended);
                 vm.ConfigService.Settings.MaxRam = (int)MemorySlider.Value;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
                 UpdateMemoryValueText();
             }
         }
@@ -598,7 +721,7 @@ namespace TsuruLauncher.Views
             {
                 vm.ConfigService.Settings.AutoDetectMemory = false;
                 MemorySlider.IsEnabled = true;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
                 UpdateMemoryValueText();
             }
         }
@@ -653,7 +776,7 @@ namespace TsuruLauncher.Views
                 if (DataContext is ViewModels.MainViewModel vm)
                 {
                     vm.ConfigService.Settings.VersionIsolation = VersionIsolationToggle.IsChecked == true;
-                    vm.ConfigService.SaveConfig();
+                    vm.ConfigService.SaveConfigDebounced();
 
                     // Reload versions to update game directories
                     await vm.LoadVersionsAsync();
@@ -681,7 +804,7 @@ namespace TsuruLauncher.Views
                     App.SwitchLanguage("zh-CN");
                     vm.ConfigService.Settings.Language = "zh-CN";
                 }
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -698,9 +821,8 @@ namespace TsuruLauncher.Views
             if (!IsLoaded) return;
             if (DataContext is ViewModels.MainViewModel vm)
             {
-                // ViewModel property bound TwoWay, just need to sync to config and save
                 vm.ConfigService.Settings.BackgroundOpacity = vm.BackgroundOpacity;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -710,8 +832,49 @@ namespace TsuruLauncher.Views
             if (DataContext is ViewModels.MainViewModel vm)
             {
                 vm.ConfigService.Settings.BlurEffectRadius = vm.BlurEffectRadius;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
+        }
+
+        private void GlassTransparencySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!IsLoaded || _syncingThemeControls) return;
+            if (DataContext is not ViewModels.MainViewModel vm) return;
+
+            double glass = Math.Clamp(e.NewValue, 0.0, 1.0);
+            vm.ConfigService.Settings.GlassTransparency = glass;
+            vm.ConfigService.SaveConfigDebounced();
+
+            // 50ms 节流合并：拖动滑块时丝滑实时预览，不高频重建整个 ResourceDictionary
+            if (_glassApplyTimer == null)
+            {
+                _glassApplyTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(50)
+                };
+                _glassApplyTimer.Tick += (_, __) =>
+                {
+                    _glassApplyTimer.Stop();
+                    if (DataContext is ViewModels.MainViewModel curVm)
+                    {
+                        var s = curVm.ConfigService.Settings;
+                        Services.ThemeService.Apply(s.ThemeMode, s.AccentColor, s.GlassTransparency);
+                    }
+                };
+            }
+            _glassApplyTimer.Stop();
+            _glassApplyTimer.Start();
+        }
+
+        private void SpecularHighlight_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!IsLoaded || _syncingThemeControls) return;
+            if (DataContext is not ViewModels.MainViewModel vm) return;
+
+            bool enabled = SpecularHighlightToggle.IsChecked == true;
+            vm.ConfigService.Settings.EnableSpecularHighlight = enabled;
+            Services.Animation.LiquidGlassAssist.SetGlobalSpecularEnabled(enabled);
+            vm.ConfigService.SaveConfigDebounced();
         }
 
         private void LauncherVisibility_Changed(object sender, SelectionChangedEventArgs e)
@@ -719,7 +882,7 @@ namespace TsuruLauncher.Views
             if (!IsLoaded) return;
             if (DataContext is ViewModels.MainViewModel vm)
             {
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -728,7 +891,7 @@ namespace TsuruLauncher.Views
             if (!IsLoaded) return;
             if (DataContext is ViewModels.MainViewModel vm)
             {
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
         private void DownloadSource_Changed(object sender, SelectionChangedEventArgs e)
@@ -737,7 +900,7 @@ namespace TsuruLauncher.Views
             if (DataContext is ViewModels.MainViewModel vm && DownloadSourceCombo.SelectedItem is ComboBoxItem item)
             {
                 vm.ConfigService.Settings.DownloadSource = item.Tag?.ToString() ?? "Official";
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -746,7 +909,7 @@ namespace TsuruLauncher.Views
             if (!IsLoaded) return;
             if (DataContext is ViewModels.MainViewModel vm)
             {
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
         private void AdvancedSetting_Changed(object sender, TextChangedEventArgs e)
@@ -754,7 +917,7 @@ namespace TsuruLauncher.Views
             if (!IsLoaded) return;
             if (DataContext is ViewModels.MainViewModel vm)
             {
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -773,9 +936,8 @@ namespace TsuruLauncher.Views
                     vm.ConfigService.Settings.HiddenPageKeys.Remove(key);
                 }
 
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
 
-                // Notify MainWindow to refresh visibility
                 if (Application.Current.MainWindow is MainWindow window)
                 {
                     window.RefreshNavigationVisibility();
@@ -788,7 +950,7 @@ namespace TsuruLauncher.Views
             if (!IsLoaded) return;
             if (DataContext is ViewModels.MainViewModel vm)
             {
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
                 UpdateSystemMemoryInfo();
                 UpdateMemorySlidersState();
             }
@@ -802,7 +964,6 @@ namespace TsuruLauncher.Views
                 int maxRam = (int)MaxRamSlider.Value;
                 int minRam = (int)MinRamSlider.Value;
 
-                // Ensure min <= max
                 if (minRam > maxRam)
                 {
                     minRam = Math.Min(512, maxRam / 4);
@@ -810,7 +971,7 @@ namespace TsuruLauncher.Views
                 }
 
                 vm.ConfigService.Settings.MaxRam = maxRam;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
                 UpdateSystemMemoryInfo();
             }
         }
@@ -823,7 +984,6 @@ namespace TsuruLauncher.Views
                 int maxRam = (int)MaxRamSlider.Value;
                 int minRam = (int)MinRamSlider.Value;
 
-                // Ensure min <= max
                 if (minRam > maxRam)
                 {
                     minRam = maxRam;
@@ -831,7 +991,7 @@ namespace TsuruLauncher.Views
                 }
 
                 vm.ConfigService.Settings.MinRam = minRam;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -890,7 +1050,7 @@ namespace TsuruLauncher.Views
             if (!IsLoaded) return;
             if (DataContext is ViewModels.MainViewModel vm)
             {
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
 
@@ -901,7 +1061,7 @@ namespace TsuruLauncher.Views
             if (DataContext is ViewModels.MainViewModel vm)
             {
                 vm.ConfigService.Settings.ModrinthApiBaseUrl = defaultUrl;
-                vm.ConfigService.SaveConfig();
+                vm.ConfigService.SaveConfigDebounced();
             }
         }
     }

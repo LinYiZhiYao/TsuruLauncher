@@ -1,33 +1,25 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Shapes;
+using TsuruLauncher.Services.Animation;
 
 namespace TsuruLauncher.Controls
 {
     /// <summary>
-    /// 全应用统一的弹框控件 —— 视觉照搬 Axolotl（选择关闭 Axolotl Launcher 的方式那张图），
-    /// 颜色用项目自己的主题（AccentBrush / Surface / TextPrimary，按当前明/暗主题自动切换）。
+    /// 全应用统一的 iOS 26 Liquid Glass 悬浮毛玻璃弹框。
     ///
-    /// Axolotl 风格要素：
-    ///   * 标题 = 大粗字（16 SemiBold），不是带图标圆球的标签条 —— 标题本身就是消息
-    ///   * ✕ 在卡片右上角
-    ///   * 主按钮（品牌色填充）+ 次按钮（幽灵色）**横排在底部**，不贴右边
-    ///   * 可选「记住我的选择」复选框（落在按钮上方）
-    ///   * 卡片底色 + 边框 + 阴影 = 当前主题层级（自动跟主题切换）
-    ///
-    /// 用法：
-    ///   var ok = iOS26Dialog.Show(this, "确定要删除 Mod \"xxx\" 吗？此操作不可恢复！",
-    ///                              "删除 Mod", DialogIcon.Warning, DialogButtons.YesNo);
-    ///   if (ok == true) { ... }
+    /// 改进点：
+    ///   * 液态玻璃圆角面板（22px）+ 顶部镜面折射光带 + 45° 高光描边（无大半径 DropShadowEffect，不拖帧）；
+    ///   * 真实渲染 DialogIcon 语义徽章（Info / Success / Warning / Error）；
+    ///   * 修复旧版 CloseDialog 先写 DialogResult 导致关闭动画被瞬间截断 + 定时器对已关闭窗口调 Close() 的 Bug；
+    ///   * 支持 Esc 取消、Enter 确认、物理弹簧入场（LiquidSpringBouncy）与优雅收拢退场。
     /// </summary>
     public static class iOS26Dialog
     {
-        // ============== 公开 API ==============
-
         public static bool? Show(Window? owner, string message, string title = "提示",
                                  DialogIcon icon = DialogIcon.Info,
                                  DialogButtons buttons = DialogButtons.OK,
@@ -37,7 +29,7 @@ namespace TsuruLauncher.Controls
             var dlg = BuildDialog(owner, message, title, icon, buttons, rememberChoiceText, rememberDefaultChecked, modeless: false);
             if (dlg == null) return null;
             var ok = dlg.ShowDialog() == true;
-            return ok ? true : false;
+            return ok;
         }
 
         public static bool? Show(string message, string title = "提示",
@@ -55,29 +47,31 @@ namespace TsuruLauncher.Controls
                                        bool rememberDefaultChecked = false)
             => BuildDialog(owner, message, title, icon, buttons, rememberChoiceText, rememberDefaultChecked, modeless: true);
 
-        // ============== 构建 ==============
-
         private static Window? BuildDialog(Window? owner, string message, string title,
                                           DialogIcon icon, DialogButtons buttons,
                                           string? rememberChoiceText, bool rememberDefaultChecked,
                                           bool modeless)
         {
-            var bg = Utilities.ThemeBrush.Surface3;
-            var border = Utilities.ThemeBrush.Border;
-            var accent = Utilities.ThemeBrush.Accent;
+            var surfaceBg = Utilities.ThemeBrush.Get("SurfaceDropdownBrush", Utilities.ThemeBrush.Surface3);
+            var rimBrush = Utilities.ThemeBrush.Get("LiquidPillBorderBrush", Utilities.ThemeBrush.Border);
+            var topSheen = Utilities.ThemeBrush.Get("LiquidTopSheenBrush", Brushes.Transparent);
+            var dividerBrush = Utilities.ThemeBrush.Get("GlassBorderSolidBrush", Utilities.ThemeBrush.Surface4);
+            var accentBg = Utilities.ThemeBrush.LiquidAccent;
             var accentFg = Utilities.ThemeBrush.AccentForeground;
             var textPri = Utilities.ThemeBrush.TextPrimary;
             var textSec = Utilities.ThemeBrush.TextSecondary;
             var textDim = Utilities.ThemeBrush.TextTertiary;
 
             bool rememberChecked = rememberDefaultChecked;
+            bool isClosing = false;
 
             var dlg = new Window
             {
-                Title = "",
-                Width = 460,
-                WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
-                Owner = owner,
+                Title = title,
+                Width = 472,
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = owner != null && owner.IsLoaded ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                Owner = owner != null && owner.IsLoaded ? owner : null,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStyle = WindowStyle.None,
                 AllowsTransparency = true,
@@ -85,42 +79,82 @@ namespace TsuruLauncher.Controls
                 Topmost = true,
                 ShowInTaskbar = false,
             };
+            TextElement.SetForeground(dlg, textPri);
 
-            var rootGrid = new Grid();
+            var rootGrid = new Grid { Margin = new Thickness(12) };
             dlg.Content = rootGrid;
 
-            var cardTransform = new ScaleTransform(0.94, 0.94);
-            var translateTransform = new TranslateTransform(0, 10);
+            var cardTransform = new ScaleTransform(0.92, 0.92);
+            var translateTransform = new TranslateTransform(0, 14);
             var transformGroup = new TransformGroup();
             transformGroup.Children.Add(cardTransform);
             transformGroup.Children.Add(translateTransform);
 
-            var shadow = new System.Windows.Media.Effects.DropShadowEffect
+            // 双层轻描边替代昂贵的高斯 DropShadowEffect，保持 180Hz 顺滑与清晰边界
+            var outerRim = new Border
             {
-                BlurRadius = 36,
-                ShadowDepth = 6,
-                Direction = 270,
-                Opacity = 0.18,
-                Color = (Color)ColorConverter.ConvertFromString("#000000")!,
+                CornerRadius = new CornerRadius(23),
+                BorderBrush = Utilities.ThemeBrush.Get("GlassBorderSolidBrush", Brushes.Transparent),
+                BorderThickness = new Thickness(1),
+                Background = Brushes.Transparent,
+                RenderTransform = transformGroup,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                Opacity = 0,
             };
 
             var mainBorder = new Border
             {
-                Background = bg,
-                BorderBrush = border,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(16),
-                Padding = new Thickness(0),
+                Background = surfaceBg,
+                BorderBrush = rimBrush,
+                BorderThickness = new Thickness(1.2),
+                CornerRadius = new CornerRadius(22),
                 ClipToBounds = true,
-                RenderTransform = transformGroup,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                Effect = shadow,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
             };
-            rootGrid.Children.Add(mainBorder);
+            outerRim.Child = mainBorder;
+            rootGrid.Children.Add(outerRim);
 
-            // 标题 + ✕
+            var innerHost = new Grid();
+            mainBorder.Child = innerHost;
+
+            // 顶部液态玻璃镜面反光带
+            innerHost.Children.Add(new Border
+            {
+                VerticalAlignment = VerticalAlignment.Top,
+                Height = 36,
+                CornerRadius = new CornerRadius(22, 22, 0, 0),
+                Background = topSheen,
+                Opacity = 0.72,
+                IsHitTestVisible = false,
+            });
+
+            void RequestClose(bool? result)
+            {
+                if (isClosing) return;
+                isClosing = true;
+                CloseDialog(dlg, result, modeless, outerRim, cardTransform, translateTransform);
+            }
+
+            // 图标徽章 + 标题 + ✕
+            var (glyph, badgeFg, badgeBg) = ResolveIconVisual(icon);
+            var iconBadge = new Border
+            {
+                Width = 30,
+                Height = 30,
+                CornerRadius = new CornerRadius(10),
+                Background = badgeBg,
+                Margin = new Thickness(0, 0, 11, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = glyph,
+                    FontSize = 14,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = badgeFg,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                }
+            };
+
             var titleText = new TextBlock
             {
                 Text = title,
@@ -129,45 +163,53 @@ namespace TsuruLauncher.Controls
                 Foreground = textPri,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(24, 22, 48, 8),
             };
+
+            var headerLeft = new Grid { Margin = new Thickness(22, 20, 48, 12) };
+            headerLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(iconBadge, 0);
+            Grid.SetColumn(titleText, 1);
+            headerLeft.Children.Add(iconBadge);
+            headerLeft.Children.Add(titleText);
 
             var closeBtn = new Button
             {
                 Content = "✕",
-                Width = 36,
-                Height = 36,
-                FontSize = 14,
+                Width = 30,
+                Height = 30,
+                FontSize = 12.5,
                 Foreground = textDim,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 8, 8, 0),
+                Margin = new Thickness(0, 12, 12, 0),
             };
-            closeBtn.MouseEnter += (_, __) => closeBtn.Foreground = textSec;
-            closeBtn.MouseLeave += (_, __) => closeBtn.Foreground = textDim;
-            closeBtn.Click += (_, __) => CloseDialog(dlg, false, mainBorder, cardTransform, translateTransform);
+            closeBtn.Template = BuildRoundIconButtonTemplate();
+            closeBtn.Click += (_, __) => RequestClose(false);
 
             var titleRow = new Grid();
-            titleRow.Children.Add(titleText);
+            titleRow.Children.Add(headerLeft);
             titleRow.Children.Add(closeBtn);
 
             var divider = new Border
             {
                 Height = 1,
-                Background = Utilities.ThemeBrush.Surface4,
+                Margin = new Thickness(22, 0, 22, 0),
+                Background = dividerBrush,
+                Opacity = 0.7,
             };
 
             var messageText = new TextBlock
             {
                 Text = message,
-                FontSize = 14,
+                FontSize = 13.5,
                 Foreground = textSec,
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 22,
-                Margin = new Thickness(24, 14, 24, 14),
+                Margin = new Thickness(22, 14, 22, 16),
             };
 
             FrameworkElement? rememberRow = null;
@@ -177,8 +219,8 @@ namespace TsuruLauncher.Controls
                 {
                     Content = rememberChoiceText,
                     IsChecked = rememberChecked,
-                    Margin = new Thickness(22, 2, 22, 14),
-                    FontSize = 13,
+                    Margin = new Thickness(22, 0, 22, 14),
+                    FontSize = 12.5,
                     Foreground = textSec,
                     Cursor = Cursors.Hand,
                     VerticalAlignment = VerticalAlignment.Center,
@@ -188,33 +230,23 @@ namespace TsuruLauncher.Controls
                 rememberRow = cb;
             }
 
-            // 按钮行：底部一行，主按钮贴右（Axolotl 顺序：先次后主）
             var btnRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(24, 6, 24, 22),
+                Margin = new Thickness(22, 4, 22, 20),
             };
 
-            // ⚠ YesNo 也要出「取消」！之前漏了 case，YesNo 落进 default 只生成一个「确认」按钮，
-            //   用户想取消只能点右上角 ✕。
-            switch (buttons)
+            bool hasCancel = buttons is DialogButtons.OKCancel or DialogButtons.YesNo or DialogButtons.YesNoCancel;
+            if (hasCancel)
             {
-                case DialogButtons.OKCancel:
-                case DialogButtons.YesNo:
-                case DialogButtons.YesNoCancel:
-                    btnRow.Children.Add(MakePillButton("取消", textSec, Utilities.ThemeBrush.Surface4,
-                        () => CloseDialog(dlg, false, mainBorder, cardTransform, translateTransform), false));
-                    btnRow.Children.Add(new Border { Width = 12, Background = System.Windows.Media.Brushes.Transparent });
-                    btnRow.Children.Add(MakePillButton(GetConfirmText(buttons), accentFg, accent,
-                        () => CloseDialog(dlg, true, mainBorder, cardTransform, translateTransform), true));
-                    break;
-                default:
-                    btnRow.Children.Add(MakePillButton(GetConfirmText(buttons), accentFg, accent,
-                        () => CloseDialog(dlg, true, mainBorder, cardTransform, translateTransform), true));
-                    break;
+                btnRow.Children.Add(MakePillButton("取消", textPri, Utilities.ThemeBrush.Get("GlassLightBrush", Utilities.ThemeBrush.Surface4),
+                    () => RequestClose(false), isPrimary: false));
+                btnRow.Children.Add(new Border { Width = 10, Background = Brushes.Transparent });
             }
+            btnRow.Children.Add(MakePillButton(GetConfirmText(buttons), accentFg, accentBg,
+                () => RequestClose(true), isPrimary: true));
 
             var contentPanel = new StackPanel();
             contentPanel.Children.Add(titleRow);
@@ -222,22 +254,50 @@ namespace TsuruLauncher.Controls
             contentPanel.Children.Add(messageText);
             if (rememberRow != null) contentPanel.Children.Add(rememberRow);
             contentPanel.Children.Add(btnRow);
-            mainBorder.Child = contentPanel;
+            innerHost.Children.Add(contentPanel);
 
-            contentPanel.Measure(new Size(460, double.PositiveInfinity));
-            double desiredHeight = Math.Max(140, contentPanel.DesiredSize.Height + 12);
-            dlg.Height = desiredHeight;
-
-            dlg.MouseLeftButtonDown += (_, e) => { if (e.Source is Window || e.Source is Grid) dlg.DragMove(); };
+            // 拖动窗口 + 快捷键支持（Esc 取消 / Enter 确认）
+            dlg.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.LeftButton == MouseButtonState.Pressed && e.OriginalSource is not Button)
+                {
+                    try { dlg.DragMove(); } catch { }
+                }
+            };
+            dlg.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    RequestClose(false);
+                }
+                else if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    RequestClose(true);
+                }
+            };
 
             dlg.Loaded += (_, __) =>
             {
-                var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.30 };
-                var scaleAnim = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = spring };
+                if (!AxolotlMotion.FullMotionEnabled)
+                {
+                    outerRim.Opacity = 1.0;
+                    cardTransform.ScaleX = 1.0;
+                    cardTransform.ScaleY = 1.0;
+                    translateTransform.Y = 0;
+                    return;
+                }
+
+                var spring = AxolotlMotion.LiquidSpringBouncy;
+                var scaleAnim = new DoubleAnimation(0.92, 1.0, AxolotlMotion.Ms(280)) { EasingFunction = spring };
+                var moveAnim = new DoubleAnimation(14, 0, AxolotlMotion.Ms(260)) { EasingFunction = spring };
+                var fadeAnim = new DoubleAnimation(0, 1.0, AxolotlMotion.Ms(180)) { EasingFunction = AxolotlMotion.EaseOut };
+
                 cardTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
                 cardTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
-                translateTransform.BeginAnimation(TranslateTransform.YProperty,
-                    new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                translateTransform.BeginAnimation(TranslateTransform.YProperty, moveAnim);
+                outerRim.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
             };
 
             if (modeless)
@@ -248,18 +308,45 @@ namespace TsuruLauncher.Controls
             return dlg;
         }
 
-        private static void CloseDialog(Window dlg, bool? result, Border card, ScaleTransform scale, TranslateTransform trans)
+        private static (string glyph, Brush fg, Brush bg) ResolveIconVisual(DialogIcon icon) => icon switch
         {
-            // 非模态窗口（自检用 ShowCore）不能设 DialogResult，会抛 InvalidOperationException。
-            try { dlg.DialogResult = result; } catch { /* modeless：靠下面的 Close() 关 */ }
-            var sd = new DoubleAnimation(1.0, 0.96, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+            DialogIcon.Success => ("✓", Utilities.ThemeBrush.Success, Utilities.ThemeBrush.Get("SuccessGlassBrush", Utilities.ThemeBrush.Surface4)),
+            DialogIcon.Warning => ("!", Utilities.ThemeBrush.Warning, Utilities.ThemeBrush.Get("WarningGlassBrush", Utilities.ThemeBrush.Surface4)),
+            DialogIcon.Error => ("✕", Utilities.ThemeBrush.Danger, Utilities.ThemeBrush.Get("DangerGlassBrush", Utilities.ThemeBrush.Surface4)),
+            _ => ("i", Utilities.ThemeBrush.Info, Utilities.ThemeBrush.Get("InfoGlassBrush", Utilities.ThemeBrush.Surface4)),
+        };
+
+        private static void CloseDialog(Window dlg, bool? result, bool modeless, Border card, ScaleTransform scale, TranslateTransform trans)
+        {
+            void CommitClose()
+            {
+                try
+                {
+                    if (!modeless) dlg.DialogResult = result;
+                    else dlg.Close();
+                }
+                catch
+                {
+                    try { dlg.Close(); } catch { }
+                }
+            }
+
+            if (!AxolotlMotion.FullMotionEnabled)
+            {
+                CommitClose();
+                return;
+            }
+
+            // 先完整播完 130ms 顺滑收拢动画，结束后再一次性写入 DialogResult / Close，彻底消灭旧版动画被截断与二次 Close Bug
+            var sd = new DoubleAnimation(1.0, 0.94, AxolotlMotion.Ms(130)) { EasingFunction = AxolotlMotion.EaseIn };
+            var ty = new DoubleAnimation(0, -6, AxolotlMotion.Ms(130)) { EasingFunction = AxolotlMotion.EaseIn };
+            var fade = new DoubleAnimation(card.Opacity, 0.0, AxolotlMotion.Ms(125)) { EasingFunction = AxolotlMotion.EaseIn };
+            fade.Completed += (_, __) => CommitClose();
+
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, sd);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty, sd);
-            trans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, -6, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } });
-
-            var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-            t.Tick += (_, __) => { t.Stop(); dlg.Close(); };
-            t.Start();
+            trans.BeginAnimation(TranslateTransform.YProperty, ty);
+            card.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
         private static string GetConfirmText(DialogButtons b) => b switch
@@ -268,63 +355,73 @@ namespace TsuruLauncher.Controls
             _ => "好",
         };
 
+        private static ControlTemplate BuildRoundIconButtonTemplate()
+        {
+            var template = new ControlTemplate(typeof(Button));
+            var borderFactory = new FrameworkElementFactory(typeof(Border));
+            borderFactory.Name = "Bd";
+            borderFactory.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(15));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            borderFactory.AppendChild(cp);
+            template.VisualTree = borderFactory;
+
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, Utilities.ThemeBrush.Surface4, "Bd"));
+            hover.Setters.Add(new Setter(Control.ForegroundProperty, Utilities.ThemeBrush.TextPrimary));
+            template.Triggers.Add(hover);
+            return template;
+        }
+
         private static FrameworkElement MakePillButton(string text, Brush fg, Brush bg, Action onClick, bool isPrimary)
         {
             var btn = new Button
             {
                 Content = text,
                 Padding = new Thickness(22, 8, 22, 8),
-                FontSize = 14,
+                FontSize = 13.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = fg,
                 Background = bg,
-                BorderThickness = new Thickness(0),
+                BorderBrush = isPrimary
+                    ? Utilities.ThemeBrush.Get("LiquidPillBorderBrush", Brushes.Transparent)
+                    : Utilities.ThemeBrush.Border,
+                BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
-                MinWidth = 96,
+                MinWidth = 92,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
             };
 
-            var hoverBg = Shift(bg, 0.92);
-            var pressBg = Shift(bg, 0.85);
-            var origin = bg;
-
-            // hover / press 的视觉反馈：用 Preview 事件（Preview 在 ButtonBase 的类处理器之前跑，
-            // 不会被 Handled 吃掉）。
-            btn.MouseEnter += (_, __) => btn.Background = hoverBg;
-            btn.MouseLeave += (_, __) => btn.Background = origin;
-            btn.PreviewMouseLeftButtonDown += (_, __) => btn.Background = pressBg;
-            btn.PreviewMouseLeftButtonUp += (_, __) => btn.Background = hoverBg;
-
-            // ⚠ 必须用 Click 而不是 MouseLeftButtonUp：
-            //   ButtonBase 的类处理器在 OnMouseLeftButtonUp 里会把事件标成 Handled=true，
-            //   于是通过 `+=` 挂的实例处理器（没带 handledEventsToo）根本不会被调用 ——
-            //   表现就是「按钮点了没反应」。用 Click 走 Button 自己的语义最稳。
+            MotionAssist.SetPressScale(btn, 0.955);
+            MotionAssist.SetPressScaleMs(btn, 100);
             btn.Click += (_, __) => onClick();
 
             var template = new ControlTemplate(typeof(Button));
             var borderFactory = new FrameworkElementFactory(typeof(Border));
+            borderFactory.Name = "Bd";
             borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
-            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            borderFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            borderFactory.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(18));
             borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
             var contentPresenter = new FrameworkElementFactory(typeof(ContentPresenter));
             contentPresenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
             contentPresenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
             borderFactory.AppendChild(contentPresenter);
             template.VisualTree = borderFactory;
+
+            var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty,
+                isPrimary
+                    ? Utilities.ThemeBrush.Get("LiquidAccentHoverBrush", bg)
+                    : Utilities.ThemeBrush.Get("GlassStrongBrush", Utilities.ThemeBrush.Surface4),
+                "Bd"));
+            template.Triggers.Add(hoverTrigger);
+
             btn.Template = template;
-
             return btn;
-
-            static Brush Shift(Brush b, double factor)
-            {
-                if (b is SolidColorBrush scb)
-                {
-                    var c = scb.Color;
-                    return new SolidColorBrush(Color.FromRgb(
-                        (byte)(c.R * factor), (byte)(c.G * factor), (byte)(c.B * factor)));
-                }
-                return b;
-            }
         }
     }
 

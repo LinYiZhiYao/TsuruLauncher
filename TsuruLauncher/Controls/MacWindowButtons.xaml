@@ -19,14 +19,8 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="Button">
-                                <Ellipse Fill="{TemplateBinding Background}" 
-                                         Width="14" Height="14">
-                                    <Ellipse.Effect>
-                                        <DropShadowEffect BlurRadius="4" 
-                                                        ShadowDepth="1" 
-                                                        Opacity="0.3"/>
-                                    </Ellipse.Effect>
-                                </Ellipse>
+                                <Ellipse Fill="{TemplateBinding Background}" Stroke="#26000000" StrokeThickness="0.8"
+                                         Width="14" Height="14"/>
                             </ControlTemplate>
                         </Setter.Value>
                     </Setter>
@@ -52,14 +46,8 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="Button">
-                                <Ellipse Fill="{TemplateBinding Background}" 
-                                         Width="14" Height="14">
-                                    <Ellipse.Effect>
-                                        <DropShadowEffect BlurRadius="4" 
-                                                        ShadowDepth="1" 
-                                                        Opacity="0.3"/>
-                                    </Ellipse.Effect>
-                                </Ellipse>
+                                <Ellipse Fill="{TemplateBinding Background}" Stroke="#26000000" StrokeThickness="0.8"
+                                         Width="14" Height="14"/>
                             </ControlTemplate>
                         </Setter.Value>
                     </Setter>
@@ -84,14 +72,8 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="Button">
-                                <Ellipse Fill="{TemplateBinding Background}" 
-                                         Width="14" Height="14">
-                                    <Ellipse.Effect>
-                                        <DropShadowEffect BlurRadius="4" 
-                                                        ShadowDepth="1" 
-                                                        Opacity="0.3"/>
-                                    </Ellipse.Effect>
-                                </Ellipse>
+                                <Ellipse Fill="{TemplateBinding Background}" Stroke="#26000000" StrokeThickness="0.8"
+                                         Width="14" Height="14"/>
                             </ControlTemplate>
                         </Setter.Value>
                     </Setter>

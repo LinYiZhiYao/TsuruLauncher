@@ -55,37 +55,44 @@ namespace TsuruLauncher.Views.Dialogs
 
                     if (!string.IsNullOrEmpty(code))
                     {
+                        e.Cancel = true;
                         AuthorizationCode = code;
                         this.DialogResult = true;
-                        this.Close();
                     }
                     else if (!string.IsNullOrEmpty(query["error"])) 
                     {
-                        // Handle error or cancellation
+                        e.Cancel = true;
                         iOS26Dialog.Show($"登录错误: {query["error_description"] ?? query["error"]}", "登录失败", DialogIcon.Error);
                         this.DialogResult = false;
-                        this.Close();
                     }
                 }
                 catch (Exception ex)
                 {
+                    e.Cancel = true;
                     iOS26Dialog.Show($"解析重定向时出错: {ex.Message}", "内部错误", DialogIcon.Error);
                     this.DialogResult = false;
-                    this.Close();
                 }
             }
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            base.OnClosed(e);
+            try { LoginWebView?.Dispose(); } catch { }
         }
 
         private void TitleBar_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             if (e.ChangedButton == System.Windows.Input.MouseButton.Left)
-                this.DragMove();
+            {
+                try { this.DragMove(); } catch { }
+            }
         }
 
         private void CloseButton_Click(object sender, RoutedEventArgs e)
         {
-            this.DialogResult = false;
-            this.Close();
+            try { this.DialogResult = false; }
+            catch { this.Close(); }
         }
     }
 }

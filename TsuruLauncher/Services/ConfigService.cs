@@ -44,6 +44,12 @@ namespace TsuruLauncher.Services
         public double BackgroundOpacity { get; set; } = 0.6;
         public double BlurEffectRadius { get; set; } = 0;
 
+        /// <summary>液态玻璃通透度：0.0 = 磨砂凝实，0.5 = 默认平衡，1.0 = 极致晶透。</summary>
+        public double GlassTransparency { get; set; } = 0.5;
+
+        /// <summary>卡片与导航栏跟随光标渲染液态镜面追光（低配机或偏好极简可关闭）。</summary>
+        public bool EnableSpecularHighlight { get; set; } = true;
+
         public int LauncherVisibility { get; set; } = 0;
         public int ProcessPriority { get; set; } = 0;
 
@@ -201,70 +207,71 @@ namespace TsuruLauncher.Services
             return new AppConfig();
         }
 
+        private readonly object _fileWriteLock = new object();
+
         public void SaveConfig()
         {
-            try
+            lock (_fileWriteLock)
             {
-                string json = JsonConvert.SerializeObject(Settings, Formatting.Indented);
-
-                // ⚠⚠ **不要直接 File.WriteAllText** ——
-                //   写到一半进程被杀 / 磁盘满，config.json 就变成半截 JSON，
-                //   下次启动解析失败会**静默重置成默认值**：账号令牌、游戏路径、
-                //   所有设置全部丢失（用户只会看到"我的设置怎么没了"）。
-                //   改成「先写临时文件 → 原子替换 → 顺手留一份 .bak」。
-                string tmp = _configPath + ".tmp";
-                File.WriteAllText(tmp, json);
-
-                if (File.Exists(_configPath))
+                try
                 {
-                    File.Replace(tmp, _configPath, _configPath + ".bak", ignoreMetadataErrors: true);
+                    string json = JsonConvert.SerializeObject(Settings, Formatting.Indented);
+
+                    // 先写临时文件 → 原子替换 → 留一份 .bak，并由 _fileWriteLock 杜绝多线程竞态写坏 config.json
+                    string tmp = _configPath + ".tmp";
+                    File.WriteAllText(tmp, json);
+
+                    if (File.Exists(_configPath))
+                    {
+                        File.Replace(tmp, _configPath, _configPath + ".bak", ignoreMetadataErrors: true);
+                    }
+                    else
+                    {
+                        File.Move(tmp, _configPath);
+                    }
                 }
-                else
+                catch (Exception ex)
                 {
-                    File.Move(tmp, _configPath);
+                    TsuruLauncher.Utilities.Logger.LogError(ex, "ConfigService.SaveConfig");
                 }
-            }
-            catch (Exception ex)
-            {
-                TsuruLauncher.Utilities.Logger.LogError(ex, "ConfigService.SaveConfig");
             }
         }
 
-        private System.Windows.Threading.DispatcherTimer? _debounceTimer;
+        private System.Threading.Timer? _debounceTimer;
         private readonly object _debounceLock = new object();
+        private volatile bool _hasPendingSave;
 
         /// <summary>
-        /// **合并写盘** —— UI 上高频开关（首页模式 ▦/📋、紧凑模式、小组件布局）走的入口。
-        ///
-        /// 以前这些路径每点一次都同步跑 <c>JsonConvert.SerializeObject + File.WriteAllText</c>，
-        /// 实测单次 1.2~3.1ms，直接把「点击同步阻塞 &lt; 3ms」的预算吃光
-        /// （连点 ▦/📋 时实测出现 3.12ms 的 OVER-BUDGET —— 那 3ms 全在写盘，不在动画）。
-        /// 改成 400ms 静默窗口合并成一次写盘后，交互路径回到亚毫秒级；
-        /// 进程退出前由 <see cref="FlushPendingSave"/> 保证一定落盘。
+        /// 线程安全、零 UI 线程阻塞的合并写盘（350ms 静默窗口合并为一次后台原子写盘）。
+        /// 无论从 UI 线程还是后台线程池调用都安全；退出前由 <see cref="FlushPendingSave"/> 立即同步落盘。
         /// </summary>
         public void SaveConfigDebounced()
         {
             try
             {
-                var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                if (dispatcher == null) { SaveConfig(); return; }
-
                 lock (_debounceLock)
                 {
+                    _hasPendingSave = true;
                     if (_debounceTimer == null)
                     {
-                        _debounceTimer = new System.Windows.Threading.DispatcherTimer(
-                            TimeSpan.FromMilliseconds(400),
-                            System.Windows.Threading.DispatcherPriority.Background,
-                            (_, __) =>
+                        _debounceTimer = new System.Threading.Timer(_ =>
+                        {
+                            bool shouldSave = false;
+                            lock (_debounceLock)
                             {
-                                lock (_debounceLock) { _debounceTimer?.Stop(); }
-                                SaveConfig();
-                            },
-                            dispatcher);
+                                if (_hasPendingSave)
+                                {
+                                    _hasPendingSave = false;
+                                    shouldSave = true;
+                                }
+                            }
+                            if (shouldSave) SaveConfig();
+                        }, null, 350, System.Threading.Timeout.Infinite);
                     }
-                    _debounceTimer.Stop();
-                    _debounceTimer.Start();
+                    else
+                    {
+                        _debounceTimer.Change(350, System.Threading.Timeout.Infinite);
+                    }
                 }
             }
             catch
@@ -279,9 +286,10 @@ namespace TsuruLauncher.Services
             bool pending = false;
             lock (_debounceLock)
             {
-                if (_debounceTimer != null && _debounceTimer.IsEnabled)
+                _debounceTimer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+                if (_hasPendingSave)
                 {
-                    _debounceTimer.Stop();
+                    _hasPendingSave = false;
                     pending = true;
                 }
             }

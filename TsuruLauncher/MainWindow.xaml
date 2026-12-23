@@ -15,7 +15,8 @@
         Icon="pack://application:,,,/Assets/tsuru-icon.ico"
         WindowStartupLocation="CenterScreen"
         WindowBackdropType="None"
-        ExtendsContentIntoTitleBar="True">
+        ExtendsContentIntoTitleBar="True"
+        TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
@@ -80,11 +81,11 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="NavPressScale" Storyboard.TargetProperty="ScaleX"
-                                                             To="0.97" Duration="0:0:0.1"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="0.94" Duration="0:0:0.10"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                             <DoubleAnimation Storyboard.TargetName="NavPressScale" Storyboard.TargetProperty="ScaleY"
-                                                             To="0.97" Duration="0:0:0.1"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="0.94" Duration="0:0:0.10"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
@@ -92,11 +93,11 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="NavPressScale" Storyboard.TargetProperty="ScaleX"
-                                                             To="1.0" Duration="0:0:0.1"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="1.0" Duration="0:0:0.24"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                             <DoubleAnimation Storyboard.TargetName="NavPressScale" Storyboard.TargetProperty="ScaleY"
-                                                             To="1.0" Duration="0:0:0.1"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="1.0" Duration="0:0:0.24"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -107,24 +108,128 @@
             </Setter>
         </Style>
 
-        <!-- ===== Window chrome buttons ===== -->
+        <!-- ===== Window chrome buttons (iOS 26 Liquid Glass smooth fade + spring press) ===== -->
         <Style x:Key="ChromeButton" TargetType="Button">
             <Setter Property="Width" Value="34"/>
-            <Setter Property="Height" Value="26"/>
+            <Setter Property="Height" Value="28"/>
             <Setter Property="Margin" Value="2,0,0,0"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="Transparent" CornerRadius="{StaticResource RadiusSmall}">
+                        <Grid Background="Transparent" RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="HoverLayer" Background="{DynamicResource GlassHoverBrush}"
+                                    BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
+                                    CornerRadius="10" Opacity="0" IsHitTestVisible="False"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Surface5Brush}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer" Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0:0:0.16" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer" Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0:0:0.16" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.91" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.91" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ===== Window close button (smooth danger tint on hover) ===== -->
+        <Style x:Key="ChromeCloseButton" TargetType="Button" BasedOn="{StaticResource ChromeButton}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent" RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="HoverLayer" Background="{DynamicResource DangerBrush}"
+                                    CornerRadius="10" Opacity="0" IsHitTestVisible="False"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer" Storyboard.TargetProperty="Opacity"
+                                                             To="0.88" Duration="0:0:0.16" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer" Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0:0:0.16" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.91" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.91" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -136,22 +241,64 @@
         <Style x:Key="TopBarIconButton" TargetType="Button">
             <Setter Property="Width" Value="28"/>
             <Setter Property="Height" Value="26"/>
-            <Setter Property="Margin" Value="0,0,2,0"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextTertiaryBrush}"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="Transparent" CornerRadius="{StaticResource RadiusSmall}">
+                        <Grid Background="Transparent" RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="HoverLayer" Background="{DynamicResource GlassHoverBrush}"
+                                    CornerRadius="12" Opacity="0" IsHitTestVisible="False"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Surface5Brush}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer" Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0:0:0.15" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverLayer" Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0:0:0.15" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.90" Duration="0:0:0.08" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.90" Duration="0:0:0.08" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.3"/>
+                                <Setter Property="Opacity" Value="0.32"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -159,31 +306,72 @@
             </Setter>
         </Style>
 
-        <!-- ===== Top bar: outlined capsule button ("reload to update") ===== -->
+        <!-- ===== Top bar: outlined capsule button ===== -->
         <Style x:Key="TopBarOutlinedButton" TargetType="Button">
             <Setter Property="Height" Value="27"/>
             <Setter Property="Padding" Value="11,0"/>
             <Setter Property="Margin" Value="4,0,0,0"/>
             <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Background" Value="{DynamicResource LiquidPillBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                                CornerRadius="14" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="BtnScale"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                    BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
+                                    CornerRadius="14" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Border x:Name="HoverOverlay" CornerRadius="14" Opacity="0" IsHitTestVisible="False"
+                                    Background="{DynamicResource AccentGlassLightBrush}"
+                                    BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"/>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentGlassLightBrush}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay" Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0:0:0.18" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay" Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0:0:0.18" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentGlassMediumBrush}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="0.95" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="0.95" Duration="0:0:0.09" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleX"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                            <DoubleAnimation Storyboard.TargetName="BtnScale" Storyboard.TargetProperty="ScaleY"
+                                                             To="1.0" Duration="0:0:0.22" EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -191,9 +379,12 @@
             </Setter>
         </Style>
 
-        <!-- ===== Info panel pieces ===== -->
+        <!-- ===== Info panel pieces (iOS 26 translucent glass tiles) ===== -->
         <Style x:Key="PanelMiniCard" TargetType="Border" BasedOn="{StaticResource iOS26.CardFlat}">
-            <Setter Property="Background" Value="{DynamicResource Surface3Brush}"/>
+            <Setter Property="Background" Value="{DynamicResource GlassLightBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="13"/>
             <Setter Property="Padding" Value="10,8"/>
         </Style>
 
@@ -308,11 +499,11 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleX"
-                                                             To="0.95" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="0.93" Duration="0:0:0.09"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleY"
-                                                             To="0.95" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="0.93" Duration="0:0:0.09"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
@@ -320,11 +511,11 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleX"
-                                                             To="1.0" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="1.0" Duration="0:0:0.24"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleY"
-                                                             To="1.0" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="1.0" Duration="0:0:0.24"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -413,11 +604,11 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleX"
-                                                             To="0.95" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="0.93" Duration="0:0:0.09"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleY"
-                                                             To="0.95" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="0.93" Duration="0:0:0.09"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
@@ -425,11 +616,11 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleX"
-                                                             To="1.0" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="1.0" Duration="0:0:0.24"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                             <DoubleAnimation Storyboard.TargetName="PillPressScale" Storyboard.TargetProperty="ScaleY"
-                                                             To="1.0" Duration="0:0:0.125"
-                                                             EasingFunction="{x:Static anim:AxolotlMotion.EaseInOut}"/>
+                                                             To="1.0" Duration="0:0:0.24"
+                                                             EasingFunction="{x:Static anim:AxolotlMotion.LiquidSpringSnappy}"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -455,70 +646,79 @@
          FluentWindow 自己的模板里没有 AdornerDecorator，缺了它 hover 过渡会静默失效。 -->
     <AdornerDecorator>
     <Grid x:Name="RootGrid" Background="{DynamicResource BackgroundBrush}">
-        <!-- user background image + scrim (kept only on the outer layer) -->
-        <Image Source="{Binding BackgroundImage}"
+        <!-- user background image (offscreen pre-blurred, 0 live GPU blur cost) + scrim + iOS 26 ambient refraction -->
+        <Image Source="{Binding RenderedBackgroundImage}"
                Stretch="UniformToFill"
                HorizontalAlignment="Center"
                VerticalAlignment="Center"
-               IsHitTestVisible="False">
-            <Image.Effect>
-                <BlurEffect Radius="{Binding BlurEffectRadius}" KernelType="Gaussian"/>
-            </Image.Effect>
-        </Image>
+               IsHitTestVisible="False"
+               RenderOptions.BitmapScalingMode="HighQuality"/>
         <Rectangle Fill="{DynamicResource BackgroundBrush}"
                    Opacity="{Binding BackgroundOpacity}"
                    IsHitTestVisible="False"/>
+        <Rectangle Fill="{DynamicResource LiquidAmbientBrush}"
+                   IsHitTestVisible="False"/>
 
-        <Grid>
+        <!-- 统一无缝一体化液态玻璃外框（美西螈 Axolotl 风格：顶栏 + 左导航栏 + 右信息栏融为一体，零缝隙） -->
+        <Grid Background="{DynamicResource GlassShellBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="56"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <!-- ==================== TOP BAR ==================== -->
-            <Grid Grid.Row="0" Background="{DynamicResource TopBarBrush}" MouseLeftButtonDown="TopBar_MouseLeftButtonDown">
+            <!-- 窗口顶部柔和镜面折射光带（横贯整个一体化外框顶部） -->
+            <Border Grid.Row="0" Height="18" VerticalAlignment="Top" IsHitTestVisible="False"
+                    Background="{DynamicResource LiquidTopSheenBrush}"/>
+
+            <!-- ==================== TOP BAR (与左右外框无缝相连) ==================== -->
+            <Grid Grid.Row="0" Background="Transparent" MouseLeftButtonDown="TopBar_MouseLeftButtonDown">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*" MinWidth="60"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- left: brand + history arrows + current page icon & title -->
+                <!-- left: brand + history capsule + current page icon & title -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="&#9935;" FontSize="17" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}"/>
                     <TextBlock Text="Tsuru Launcher" FontSize="15" FontWeight="Bold" Margin="8,0,0,0"
                                VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
                     <Border Background="{DynamicResource AccentGlassMediumBrush}"
                             BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
-                            CornerRadius="{StaticResource RadiusSmall}" Padding="6,1" Margin="10,0,0,0"
+                            CornerRadius="10" Padding="7,1.5" Margin="10,0,0,0"
                             VerticalAlignment="Center">
-                        <!-- 版本号由代码从程序集读取，别再写死（写死过一次：v2.1.0 的包里还显示 v2.0.0） -->
-                        <TextBlock x:Name="VersionText" FontSize="10" Foreground="{DynamicResource AccentBrush}"/>
+                        <!-- 版本号由代码从程序集读取，别再写死 -->
+                        <TextBlock x:Name="VersionText" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                     </Border>
 
-                    <Border Width="1" Height="18" Margin="12,0,8,0" VerticalAlignment="Center"
-                            Background="{DynamicResource GlassBorderBrush}"/>
+                    <!-- iOS 26 导航胶囊：前进 / 后退合为一体玻璃丸 -->
+                    <Border Margin="12,0,0,0" Padding="3,2" VerticalAlignment="Center"
+                            Background="{DynamicResource LiquidPillBrush}"
+                            BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
+                            CornerRadius="15">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="BackButton" Style="{StaticResource TopBarIconButton}"
+                                    Click="BackButton_Click" ToolTip="后退 (Alt+←)" IsEnabled="False">
+                                <ui:SymbolIcon Symbol="ArrowLeft24" FontSize="13"/>
+                            </Button>
+                            <Button x:Name="ForwardButton" Style="{StaticResource TopBarIconButton}" Margin="2,0,0,0"
+                                    Click="ForwardButton_Click" ToolTip="前进 (Alt+→)" IsEnabled="False">
+                                <ui:SymbolIcon Symbol="ArrowRight24" FontSize="13"/>
+                            </Button>
+                        </StackPanel>
+                    </Border>
 
-                    <Button x:Name="BackButton" Style="{StaticResource TopBarIconButton}"
-                            Click="BackButton_Click" ToolTip="后退" IsEnabled="False">
-                        <ui:SymbolIcon Symbol="ArrowLeft24" FontSize="13"/>
-                    </Button>
-                    <Button x:Name="ForwardButton" Style="{StaticResource TopBarIconButton}"
-                            Click="ForwardButton_Click" ToolTip="前进" IsEnabled="False">
-                        <ui:SymbolIcon Symbol="ArrowRight24" FontSize="13"/>
-                    </Button>
-
-                    <ui:SymbolIcon x:Name="PageIcon" Symbol="Home24" FontSize="15" Margin="10,0,0,0"
+                    <ui:SymbolIcon x:Name="PageIcon" Symbol="Home24" FontSize="15" Margin="12,0,0,0"
                                    VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}"/>
                     <TextBlock x:Name="PageTitleText" Text="首页" FontSize="13.5" FontWeight="SemiBold" Margin="7,0,0,0"
                                VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
                 </StackPanel>
 
                 <TextBlock x:Name="TopBarStatus" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
-                           Text="{Binding StatusMessage}" FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}"
+                           Text="{Binding StatusMessage}" FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}"
                            TextTrimming="CharacterEllipsis" Margin="12,0"/>
 
-                <!-- right: bell + reload + instance state + window chrome -->
+                <!-- right: bell + instance state glass pill + window chrome -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="0,0,12,0" VerticalAlignment="Center">
                     <Button Style="{StaticResource TopBarIconButton}" Click="NotificationsButton_Click" ToolTip="通知">
                         <Grid Width="16" Height="16">
@@ -529,10 +729,10 @@
                         </Grid>
                     </Button>
 
-                    <Border Margin="10,0,4,0" Padding="9,3" VerticalAlignment="Center"
-                            Background="{DynamicResource Surface2Brush}"
+                    <Border Margin="8,0,6,0" Padding="10,4" VerticalAlignment="Center"
+                            Background="{DynamicResource LiquidPillBrush}"
                             BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                            CornerRadius="10">
+                            CornerRadius="13">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Width="7" Height="7" VerticalAlignment="Center">
                                 <Ellipse.Style>
@@ -550,7 +750,7 @@
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Text" Value="没有运行中的实例"/>
-                                        <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsLaunching}" Value="True">
                                                 <Setter Property="Text" Value="正在运行"/>
@@ -565,7 +765,7 @@
 
                     <Button Style="{StaticResource ChromeButton}" Content="&#8212;" Click="MinimizeButton_Click" ToolTip="最小化"/>
                     <Button Style="{StaticResource ChromeButton}" Content="&#9634;" Click="MaximizeButton_Click" ToolTip="最大化"/>
-                    <Button Style="{StaticResource ChromeButton}" Content="&#10005;" Click="CloseButton_Click" ToolTip="关闭"/>
+                    <Button Style="{StaticResource ChromeCloseButton}" Content="&#10005;" Click="CloseButton_Click" ToolTip="关闭"/>
                 </StackPanel>
             </Grid>
 
@@ -580,31 +780,26 @@
                     <ColumnDefinition x:Name="InfoPanelColumn" Width="268"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- navigation rail (64px) -->
-                <Border x:Name="NavRailContainer" Grid.Column="0" Width="64"
-                        Margin="{StaticResource ShellPanelMarginLeft}"
-                        Background="{DynamicResource GlassMediumBrush}"
-                        BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                        CornerRadius="{StaticResource RadiusXLarge}">
+                <!-- navigation rail (68px，无缝融入一体化外框，零缝隙零孤立卡片) -->
+                <Border x:Name="NavRailContainer" Grid.Column="0" Width="68"
+                        Margin="0"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        CornerRadius="0" ClipToBounds="True"
+                        motion:LiquidGlassAssist.EnableSpecular="True"
+                        motion:LiquidGlassAssist.SpecularIntensity="0.72"
+                        motion:LiquidGlassAssist.SpecularRadius="110">
                     <!-- 整页浮层开关的显隐不再用 DataTrigger 硬切：
                          见 MainWindow.ApplyShellPanels（120ms ease 淡出后才 Collapsed / 180ms ease 淡入）。 -->
 
                     <Grid x:Name="NavRailHost" ClipToBounds="True">
-                        <!-- ===== 滑动指示胶囊（Axolotl NavRail.vue:104-115）=====
-                             .nav-rail-slider-transition {
-                               top    150ms cubic-bezier(0.4, 0, 0.2, 1) <topDelay>;
-                               bottom 150ms cubic-bezier(0.4, 0, 0.2, 1) <bottomDelay>;
-                               left   150ms cubic-bezier(0.4, 0, 0.2, 1);
-                               width  150ms cubic-bezier(0.4, 0, 0.2, 1);
-                               opacity 250ms cubic-bezier(0.5, 0, 0.2, 1) 50ms;
-                             }
-                             STAGGER_DELAY = 120ms：下滑时 top 延迟（下缘先伸长），上滑时 bottom 延迟。
-                             WPF 用 ScaleY（原点在顶边）+ TranslateY 两段合成复刻这个「先拉伸再追上」。 -->
+                        <!-- ===== iOS 26 液态玻璃滑动胶囊（弹簧位移动效 + 微拉伸形变） ===== -->
                         <Border x:Name="NavSlider" HorizontalAlignment="Left" VerticalAlignment="Top"
                                 CornerRadius="{StaticResource RadiusLarge}"
-                                Background="{DynamicResource AccentGlassMediumBrush}"
+                                Background="{DynamicResource LiquidNavPillBrush}"
+                                BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1"
                                 IsHitTestVisible="False" Opacity="0"
-                                RenderTransformOrigin="0,0">
+                                RenderTransformOrigin="0.5,0.5">
                             <Border.RenderTransform>
                                 <TransformGroup>
                                     <ScaleTransform x:Name="NavSliderScale"/>
@@ -613,7 +808,7 @@
                             </Border.RenderTransform>
                         </Border>
 
-                        <StackPanel x:Name="NavRail" Margin="6,8,6,8" Panel.ZIndex="1">
+                        <StackPanel x:Name="NavRail" Margin="7,4,7,8" Panel.ZIndex="1">
                             <RadioButton Style="{StaticResource NavRailButton}" Tag="home" IsChecked="True" Checked="NavRail_Checked" Click="NavRail_Click"
                                          motion:PageAnimation.NavItemIn="True">
                                 <StackPanel>
@@ -660,28 +855,29 @@
                     </Grid>
                 </Border>
 
-                <!-- page host: 与左右面板同一套圆角 / 外边距 / 半透明底，避免"圆角接直角"的断层 -->
+                <!-- page host：Axolotl 风格无缝内嵌圆角画布（顶角自然倒圆卡入一体化外框，贴底无缝隙） -->
                 <Border x:Name="FrameContainer" RenderTransformOrigin="0.5,0.5"
                         Background="{DynamicResource SurfaceContentBrush}"
-                        BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                        CornerRadius="{StaticResource RadiusXLarge}" ClipToBounds="True">
+                        BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1,1,1,0"
+                        CornerRadius="20,20,0,0" ClipToBounds="True">
                     <Border.Style>
                         <Style TargetType="Border">
                             <Setter Property="Grid.Column" Value="1"/>
-                            <Setter Property="Margin" Value="{StaticResource ShellPanelMargin}"/>
+                            <Setter Property="Margin" Value="0"/>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsGlobalResourcesOverlayActive}" Value="True">
                                     <Setter Property="Grid.Column" Value="0"/>
-                                    <!-- 只吃 0-1 两列：第 2 列是右信息面板，资源页在整页浏览态下仍要保留
-                                         （它承载筛选卡片，见 MainWindow.InfoPanelKeptInOverlay）。 -->
+                                    <!-- 只吃 0-1 两列：第 2 列是右信息面板，资源页在整页浏览态下仍要保留 -->
                                     <Setter Property="Grid.ColumnSpan" Value="2"/>
-                                    <Setter Property="Margin" Value="{StaticResource ShellPanelMarginLeft}"/>
+                                    <Setter Property="Margin" Value="0"/>
                                     <Setter Property="Panel.ZIndex" Value="1000"/>
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
                     <Grid x:Name="PageTransitionHost" ClipToBounds="True">
+                        <Border Height="28" VerticalAlignment="Top" IsHitTestVisible="False" Panel.ZIndex="10"
+                                Background="{DynamicResource LiquidTopSheenBrush}"/>
                         <Frame x:Name="RootFrame" NavigationUIVisibility="Hidden" Background="Transparent"
                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
@@ -709,7 +905,8 @@
                               controls:SegmentedIndicator.Indicator="{Binding ElementName=HomeViewModePill}">
                             <Canvas IsHitTestVisible="False">
                                 <Border x:Name="HomeViewModePill" CornerRadius="{StaticResource RadiusXLarge}" Opacity="0"
-                                        Background="{DynamicResource AccentGlassMediumBrush}"/>
+                                        Background="{DynamicResource LiquidNavPillBrush}"
+                                        BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1"/>
                             </Canvas>
                             <StackPanel Orientation="Horizontal">
                                 <!-- R1：切换前预热另一棵主页根 —— hover / 按下就先把目标子树的
@@ -747,23 +944,18 @@
                          .app-contents { transition: right-bar-width 320ms cubic-bezier(0.22, 1, 0.36, 1); }
                        } -->
                 <Border x:Name="InfoPanelHost" Grid.Column="2"
-                        Margin="{StaticResource ShellPanelMargin}"
+                        Margin="0"
                         Background="Transparent" BorderThickness="0" ClipToBounds="True">
                     <!-- 同上：显隐交给 ApplyShellPanels 做淡出 / 淡入。 -->
 
                     <Grid>
-                        <!-- expanded body：固定 260px 宽 + 左对齐。
-                             左对齐（改前是右对齐）：列宽从 268 收到 0 时，面板整体跟着列的左缘一起
-                             向右滑出去、被 InfoPanelHost 的 ClipToBounds 裁掉 —— 观众看到的是
-                             「面板滑走」，而不是「面板原地被从左边啃掉」。展开时反过来从右边滑进来。
-                             宽度恒定 260，内容绝不压扁/重排。 -->
-                        <Border x:Name="InfoPanelSurface" Width="260" HorizontalAlignment="Left"
-                                Background="{DynamicResource GlassMediumBrush}"
-                                BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                                CornerRadius="{StaticResource RadiusXLarge}" ClipToBounds="True">
-                        <!-- 面板左缘不再摆圆形折角按钮：把手是挂在面板**外侧**的那个半圆凸耳
-                             （InfoPanelHandleButton，见 BODY 末尾），所以内容吃满 260px。 -->
-                        <Grid x:Name="InfoPanelContent" Margin="16,12,14,12">
+                        <!-- expanded body：固定 268px 宽 + 左对齐，无缝融入统一液态玻璃外框，无外边距缝隙 -->
+                        <Border x:Name="InfoPanelSurface" Width="268" HorizontalAlignment="Left"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="0" ClipToBounds="True">
+                        <Grid>
+                        <Grid x:Name="InfoPanelContent" Margin="14,6,14,14">
                             <!-- 两套内容互斥，由 MainWindow.SyncInfoPanelPageContent 按当前页面切换：
                                    * InfoPanelHomeSections —— 首页/其它页：账号 + 游玩洞察 + 每日小挑战 + 新闻
                                    * InfoPanelResourcesFilterHost —— 「资源」页：筛选卡片
@@ -1007,8 +1199,9 @@
                             <!-- 3. daily challenge -->
                             <StackPanel Grid.Row="2" Margin="0,14,0,0">
                                 <TextBlock Text="每日小挑战" Style="{StaticResource PanelSectionTitle}"/>
-                                <Border Style="{StaticResource iOS26.CardFlat}" Background="{DynamicResource Surface3Brush}"
-                                        Padding="11,10">
+                                <Border Style="{StaticResource iOS26.CardFlat}" Background="{DynamicResource GlassLightBrush}"
+                                        BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
+                                        CornerRadius="14" Padding="11,10">
                                     <StackPanel>
                                         <TextBlock Text="只用石制工具，撑过游戏里的第一夜。" FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -1059,8 +1252,9 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <Border Style="{StaticResource iOS26.CardFlat}"
-                                                        Background="{DynamicResource Surface3Brush}"
-                                                        Padding="9,8" Margin="0,0,0,6">
+                                                        Background="{DynamicResource GlassLightBrush}"
+                                                        BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
+                                                        CornerRadius="13" Padding="9,8" Margin="0,0,0,6">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto"/>
@@ -1103,13 +1297,10 @@
                                  （Axolotl 也是放这里，不是页面内部） -->
                             <ContentControl x:Name="InfoPanelResourceDetailHost" Visibility="Collapsed"/>
 
-                            <!-- 首页「编辑小组件」态：右栏换成小组件编辑器。
-                                 之前「添加小组件」是直接铺在网格视图上的一个内联框 —— 用户反馈
-                                 「添加小组件只适用于网格视图，不要显示在网格视图上，应该放右栏」，
-                                 所以整块搬到这里；网格视图上只保留每张卡的小按钮。 -->
+                            <!-- 首页「编辑小组件」态：右栏小组件编辑器（iOS 26 液态玻璃卡片 + 高清晰图标按钮） -->
                             <ScrollViewer x:Name="InfoPanelWidgetEditorHost" Visibility="Collapsed"
                                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel>
+                                <StackPanel Margin="0,0,0,18">
                                     <TextBlock Text="编辑小组件" FontSize="15" FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
                                     <TextBlock Text="{Binding WidgetCountText}" FontSize="11" Margin="0,3,0,14"
@@ -1120,35 +1311,47 @@
                                     <ItemsControl ItemsSource="{Binding ActiveWidgets}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Background="{DynamicResource Surface2Brush}" CornerRadius="9"
-                                                        Padding="9,7" Margin="0,0,0,6">
+                                                <Border Background="{DynamicResource GlassLightBrush}"
+                                                        BorderBrush="{DynamicResource GlassBorderBrush}"
+                                                        BorderThickness="1" CornerRadius="12"
+                                                        Padding="10,8" Margin="0,0,0,7">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto"/>
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding Glyph}" FontSize="14" VerticalAlignment="Center"/>
-                                                        <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="Medium"
+                                                        <Border Grid.Column="0" Width="28" Height="28" CornerRadius="8"
+                                                                Background="{DynamicResource AccentGlassLightBrush}"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Glyph}" FontSize="13.5"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Margin="9,0,6,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
                                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                                        TextTrimming="CharacterEllipsis"/>
-                                                            <TextBlock Text="{Binding SizeKey}" FontSize="10" Margin="0,2,0,0"
-                                                                       Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                            <Border HorizontalAlignment="Left" Margin="0,3,0,0"
+                                                                    Padding="6,1" CornerRadius="6"
+                                                                    Background="{DynamicResource Surface4Brush}">
+                                                                <TextBlock Text="{Binding SizeKey}" FontSize="9.5" FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                            </Border>
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Button Content="&#8646;" Width="24" Height="24" FontSize="11"
-                                                                    Cursor="Hand" ToolTip="切换尺寸"
-                                                                    Background="Transparent" BorderThickness="0"
-                                                                    Foreground="{DynamicResource TextSecondaryBrush}"
+                                                            <Button Style="{StaticResource iOS26.AccountPanelIconButton}"
+                                                                    Width="26" Height="26" ToolTip="切换尺寸"
                                                                     Command="{Binding DataContext.CycleWidgetSizeCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                            <Button Content="&#10005;" Width="24" Height="24" FontSize="11"
-                                                                    Margin="2,0,0,0" Cursor="Hand" ToolTip="移除"
-                                                                    Background="Transparent" BorderThickness="0"
-                                                                    Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                    CommandParameter="{Binding}">
+                                                                <ui:SymbolIcon Symbol="ArrowSwap24" FontSize="12.5"/>
+                                                            </Button>
+                                                            <Button Style="{StaticResource iOS26.AccountPanelIconButton}"
+                                                                    Width="26" Height="26" Margin="2,0,0,0" ToolTip="移除小组件"
                                                                     Command="{Binding DataContext.RemoveWidgetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                    CommandParameter="{Binding}"/>
+                                                                    CommandParameter="{Binding}">
+                                                                <ui:SymbolIcon Symbol="Dismiss24" FontSize="12"
+                                                                               Foreground="{DynamicResource DangerBrush}"/>
+                                                            </Button>
                                                         </StackPanel>
                                                     </Grid>
                                                 </Border>
@@ -1161,16 +1364,16 @@
                                     <ItemsControl ItemsSource="{Binding AddableWidgetKinds}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Button Cursor="Hand" HorizontalContentAlignment="Left" Padding="9,7"
-                                                        Margin="0,0,0,4" BorderThickness="1"
-                                                        Background="{DynamicResource Surface2Brush}"
-                                                        BorderBrush="{DynamicResource GlassBorderBrush}"
-                                                        Foreground="{DynamicResource TextPrimaryBrush}"
+                                                <Button Style="{StaticResource iOS26.SecondaryButton}"
+                                                        Height="36" Padding="12,0"
+                                                        Margin="0,0,0,6"
                                                         Command="{Binding DataContext.AddWidgetCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                         CommandParameter="{Binding Kind}">
-                                                    <StackPanel Orientation="Horizontal">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <ui:SymbolIcon Symbol="Add24" FontSize="12" Margin="0,0,7,0"
+                                                                       Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                                         <TextBlock Text="{Binding Glyph}" FontSize="13" VerticalAlignment="Center"/>
-                                                        <TextBlock Text="{Binding Title}" FontSize="12" Margin="7,0,0,0"
+                                                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="Medium" Margin="7,0,0,0"
                                                                    VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                 </Button>
@@ -1178,18 +1381,19 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <Separator Margin="0,12,0,10"/>
-                                    <Button Content="重置布局" Height="30" Cursor="Hand" Margin="0,0,0,6"
+                                    <Rectangle Height="1" Margin="2,10,2,10" Fill="{DynamicResource GlassBorderBrush}"/>
+                                    <Button Content="重置布局" Height="32" Cursor="Hand" Margin="0,0,0,7"
                                             Command="{Binding ResetWidgetsCommand}"
                                             Style="{StaticResource iOS26.SecondaryButton}"/>
-                                    <Button Content="紧凑模式" Height="30" Cursor="Hand" Margin="0,0,0,6"
+                                    <Button Content="紧凑模式" Height="32" Cursor="Hand" Margin="0,0,0,7"
                                             Command="{Binding ToggleCompactCommand}"
                                             Style="{StaticResource iOS26.SecondaryButton}"/>
-                                    <Button Content="完成" Height="32" Cursor="Hand" Margin="0,4,0,0"
+                                    <Button Content="完成编辑" Height="36" Cursor="Hand" Margin="0,4,0,0"
                                             Command="{Binding ToggleHomeEditCommand}"
                                             Style="{StaticResource iOS26.CapsuleButtonBrand}"/>
                                 </StackPanel>
                             </ScrollViewer>
+                        </Grid>
                         </Grid>
                         </Border>
                     </Grid>
@@ -1249,8 +1453,8 @@
                     <TranslateTransform X="0" Y="0"/>
                 </TransformGroup>
             </Grid.RenderTransform>
-            <Border CornerRadius="{StaticResource RadiusLarge}" Background="{DynamicResource PopoverBrush}"
-                    BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1" Padding="16,10">
+            <Border CornerRadius="{StaticResource RadiusLarge}" Background="{DynamicResource SurfaceFloatingBrush}"
+                    BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1.1" Padding="16,10" ClipToBounds="True">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Border x:Name="PreloadNotifIcon" Width="24" Height="24" CornerRadius="{StaticResource RadiusSmall}"
                             Background="{DynamicResource AccentGlassMediumBrush}" Margin="0,0,10,0">
@@ -1279,6 +1483,74 @@
              与实验室工具覆盖层同一组令牌；内容页由代码挂进来。 -->
         <Grid x:Name="QuizOverlayHost" Visibility="Collapsed" Opacity="0"
               Background="{DynamicResource BackgroundBrush}"/>
+
+        <!-- ==================== 美西螈风启动预加载覆层（首帧立显，消除冷启动白屏与卡顿） ==================== -->
+        <Grid x:Name="StartupSplashOverlay" Panel.ZIndex="9999"
+              Background="{DynamicResource SplashBackgroundBrush}"
+              MouseLeftButtonDown="TopBar_MouseLeftButtonDown"
+              RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="SplashScale" ScaleX="1" ScaleY="1"/>
+            </Grid.RenderTransform>
+
+            <!-- 居中巨幅等轴测几何方块迷宫水印（呼应美西螈启动页的标志性低透明度几何底纹） -->
+            <Viewbox x:Name="SplashWatermark" Width="620" Height="620"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
+                <Viewbox.RenderTransform>
+                    <ScaleTransform x:Name="SplashWatermarkScale" ScaleX="1" ScaleY="1"/>
+                </Viewbox.RenderTransform>
+                <Canvas Width="400" Height="400">
+                    <!-- 外六边形大等轴测方块轮廓与多层迷宫刻线 -->
+                    <Path Stroke="{DynamicResource SplashWatermarkBrush}" StrokeThickness="14"
+                          StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="M 200,26 L 352,114 L 352,286 L 200,374 L 48,286 L 48,114 Z
+                                M 200,200 L 200,374 M 200,200 L 352,114 M 200,200 L 48,114
+                                M 200,68 L 316,135 L 316,265 L 200,332 L 84,265 L 84,135 Z
+                                M 200,112 L 278,157 M 122,157 L 160,135
+                                M 278,157 L 278,243 L 236,267 M 122,157 L 122,243 L 164,267
+                                M 238,178 L 238,222 L 200,244 L 162,222 L 162,178 L 200,156 Z
+                                M 316,198 L 278,220 M 84,198 L 122,220 M 200,244 L 200,296"/>
+                </Canvas>
+            </Viewbox>
+
+            <!-- 中心柔和强调色环境辉光（纯径向渐变，零 DropShadow/Blur GPU 负担） -->
+            <Ellipse Width="280" Height="280" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Margin="0,0,0,54" Fill="{DynamicResource SplashGlowBrush}" IsHitTestVisible="False"/>
+
+            <!-- 中央主视觉：漂浮像素鹤徽标 + 美西螈风极简细圆角进度条 + 状态微字 -->
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                <Grid HorizontalAlignment="Center" Margin="0,0,0,34" RenderTransformOrigin="0.5,0.5">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="SplashLogoTranslate" Y="0"/>
+                    </Grid.RenderTransform>
+                    <Image x:Name="SplashLogoImage"
+                           Width="136" Height="136"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+
+                <!-- 极简细圆角胶囊进度条（对齐美西螈启动页 260×6 形态） -->
+                <Grid Width="264" Height="6" HorizontalAlignment="Center">
+                    <Border CornerRadius="3" Background="{DynamicResource SplashTrackBrush}"/>
+                    <Border x:Name="SplashProgressFill" Width="28" Height="6" CornerRadius="3"
+                            HorizontalAlignment="Left" Background="{DynamicResource LiquidAccentBrush}">
+                        <Border VerticalAlignment="Top" Height="2" CornerRadius="2,2,0,0" Margin="2,0.5,2,0"
+                                Background="{DynamicResource LiquidTopSheenBrush}" Opacity="0.65"/>
+                    </Border>
+                </Grid>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                    <TextBlock x:Name="SplashStatusText" Text="正在准备 Tsuru Launcher..."
+                               FontSize="11.5" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextTertiaryBrush}" Opacity="0.88"/>
+                    <TextBlock x:Name="SplashPercentText" Text="10%"
+                               FontSize="11.5" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"
+                               FontFamily="Consolas, Microsoft YaHei UI"
+                               Foreground="{DynamicResource AccentBrush}" Opacity="0.90"/>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
     </Grid>
     </AdornerDecorator>
 </ui:FluentWindow>

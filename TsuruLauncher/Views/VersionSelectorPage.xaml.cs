@@ -8,7 +8,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using TsuruLauncher.Services.Animation;
-using System.Windows.Media.Animation;
 using System.Windows.Navigation;
 using TsuruLauncher.Models;
 using TsuruLauncher.Services;

@@ -123,9 +123,17 @@ namespace TsuruLauncher.Services
             _totalWeight = _tasks.Sum(t => t.Weight);
         }
 
-        public static async Task PreloadAllAsync(CancellationToken ct = default)
+        private static Task? _runningTask;
+
+        public static Task PreloadAllAsync(CancellationToken ct = default)
         {
-            if (_isRunning) return;
+            if (_isRunning && _runningTask != null) return _runningTask;
+            _runningTask = RunAllInternalAsync(ct);
+            return _runningTask;
+        }
+
+        private static async Task RunAllInternalAsync(CancellationToken ct)
+        {
             _isRunning = true;
             _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _completedCount = 0;
@@ -134,30 +142,45 @@ namespace TsuruLauncher.Services
 
             OnProgressChanged(new PreloadProgressEventArgs
             {
-                CurrentTask = "",
+                CurrentTask = _tasks.Count > 0 ? _tasks[0].Description : "",
                 CompletedTasks = 0,
                 TotalTasks = _tasks.Count,
                 OverallProgress = 0,
                 IsComplete = false
             });
 
-            for (int i = 0; i < _tasks.Count; i++)
-            {
-                if (_cts.Token.IsCancellationRequested) break;
+            // 所有预加载任务并行执行（版本清单与 Modrinth 热门资源不再串行排队，耗时减半）
+            double doneWeight = 0;
+            object progLock = new object();
 
-                var task = _tasks[i];
+            var jobs = _tasks.Select(async task =>
+            {
+                if (_cts.Token.IsCancellationRequested) return;
+                await task.ExecuteAsync(_cts.Token).ConfigureAwait(false);
+
+                int completed;
+                double progress;
+                string nextDesc;
+                lock (progLock)
+                {
+                    _completedCount++;
+                    completed = _completedCount;
+                    doneWeight += task.Weight;
+                    progress = Math.Clamp(doneWeight / Math.Max(_totalWeight, 1.0), 0.0, 1.0);
+                    nextDesc = _tasks.FirstOrDefault(t => !t.IsCompleted && !t.HasError)?.Description ?? "资源就绪";
+                }
+
                 OnProgressChanged(new PreloadProgressEventArgs
                 {
-                    CurrentTask = task.Description,
-                    CompletedTasks = _completedCount,
+                    CurrentTask = nextDesc,
+                    CompletedTasks = completed,
                     TotalTasks = _tasks.Count,
-                    OverallProgress = _tasks.Take(i).Sum(t => t.Weight) / Math.Max(_totalWeight, 1),
-                    IsComplete = false
+                    OverallProgress = progress,
+                    IsComplete = completed >= _tasks.Count
                 });
+            }).ToArray();
 
-                await task.ExecuteAsync(_cts.Token);
-                _completedCount++;
-            }
+            await Task.WhenAll(jobs).ConfigureAwait(false);
 
             OnProgressChanged(new PreloadProgressEventArgs
             {

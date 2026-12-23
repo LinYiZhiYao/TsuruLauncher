@@ -37,8 +37,24 @@ namespace TsuruLauncher.ViewModels
         [ObservableProperty]
         private GameInstance? _selectedVersion;
 
+        private static readonly System.Net.Http.HttpClient _updateHttpClient = CreateUpdateHttpClient();
+
+        private static System.Net.Http.HttpClient CreateUpdateHttpClient()
+        {
+            var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/2.x");
+            return client;
+        }
+
+        private System.Threading.CancellationTokenSource? _blurCts;
+        private Task? _bgLoadTask;
+        private int _javaScanInFlight;
+        private DateTime _lastJavaScanUtc = DateTime.MinValue;
+        private int _libraryStatsVersion;
+        private bool _networkPreloadStarted;
+
         [ObservableProperty]
-        private string _statusMessage = "Ready to Launch";
+        private string _statusMessage = "就绪";
 
         [ObservableProperty]
         private bool _isLaunching = false;
@@ -46,11 +62,92 @@ namespace TsuruLauncher.ViewModels
         [ObservableProperty]
         private ImageSource? _backgroundImage;
 
+        /// <summary>
+        /// 经过离屏可分离模糊处理后的壁纸位图（替代 WPF 实时 <c>BlurEffect</c>，
+        /// 渲染期 0 额外 GPU 卷积开销，保证 120/180Hz 液态玻璃流畅度）。
+        /// </summary>
+        [ObservableProperty]
+        private ImageSource? _renderedBackgroundImage;
+
         [ObservableProperty]
         private double _backgroundOpacity = 0.6;
 
         [ObservableProperty]
         private double _blurEffectRadius = 0;
+
+        partial void OnBackgroundImageChanged(ImageSource? value)
+        {
+            // 先立即可见原图，再异步无闪烁替换为模糊版本
+            if (value == null || BlurEffectRadius <= 0.5)
+            {
+                _blurCts?.Cancel();
+                RenderedBackgroundImage = value;
+                return;
+            }
+            if (RenderedBackgroundImage == null)
+                RenderedBackgroundImage = value;
+            _ = RefreshRenderedBackgroundAsync(debounceMs: 0);
+        }
+
+        partial void OnBlurEffectRadiusChanged(double value)
+        {
+            if (BackgroundImage == null) return;
+            if (value <= 0.5)
+            {
+                _blurCts?.Cancel();
+                RenderedBackgroundImage = BackgroundImage;
+                return;
+            }
+            _ = RefreshRenderedBackgroundAsync(debounceMs: 55);
+        }
+
+        private async Task RefreshRenderedBackgroundAsync(int debounceMs)
+        {
+            var prev = _blurCts;
+            var cts = new System.Threading.CancellationTokenSource();
+            _blurCts = cts;
+            prev?.Cancel();
+            prev?.Dispose();
+
+            try
+            {
+                if (debounceMs > 0)
+                    await Task.Delay(debounceMs, cts.Token);
+
+                var src = BackgroundImage;
+                double radius = BlurEffectRadius;
+                if (src is not BitmapSource bmp || radius <= 0.5)
+                {
+                    if (!cts.IsCancellationRequested)
+                        RenderedBackgroundImage = src;
+                    return;
+                }
+
+                var blurred = await BackdropBlurService.CreateBlurredAsync(bmp, radius, cts.Token);
+                if (cts.IsCancellationRequested) return;
+
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher != null && !dispatcher.CheckAccess())
+                {
+                    _ = dispatcher.BeginInvoke(() =>
+                    {
+                        if (!cts.IsCancellationRequested)
+                            RenderedBackgroundImage = blurred;
+                    });
+                }
+                else
+                {
+                    RenderedBackgroundImage = blurred;
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Utilities.Logger.LogDebug($"[BackdropBlur] 离屏模糊回退原图: {ex.Message}");
+                if (!cts.IsCancellationRequested)
+                    RenderedBackgroundImage = BackgroundImage;
+            }
+        }
 
         [ObservableProperty]
         private bool _isGlobalResourcesOverlayActive = false;
@@ -262,11 +359,16 @@ namespace TsuruLauncher.ViewModels
             try
             {
                 string json = System.IO.File.ReadAllText(path, System.Text.Encoding.UTF8);
-                var root = Newtonsoft.Json.Linq.JObject.Parse(json);
+                var token = Newtonsoft.Json.Linq.JToken.Parse(json);
 
-                // 兼容两种格式：{accounts:[...]} 或者直接是数组
-                var arr = root["accounts"] as Newtonsoft.Json.Linq.JArray
-                          ?? Newtonsoft.Json.Linq.JArray.Parse(json);
+                // 兼容两种格式：{accounts:[...]} 或者直接是数组 [...]
+                Newtonsoft.Json.Linq.JArray? arr = token switch
+                {
+                    Newtonsoft.Json.Linq.JArray a => a,
+                    Newtonsoft.Json.Linq.JObject o => o["accounts"] as Newtonsoft.Json.Linq.JArray,
+                    _ => null
+                };
+                if (arr == null) return (0, 0);
 
                 foreach (var tok in arr)
                 {
@@ -747,16 +849,16 @@ namespace TsuruLauncher.ViewModels
             _launchService = new LaunchService(NotificationService, _configService);
             _javaService = new JavaService();
 
-            _statusMessage = GetString("Status_Ready");
             ApplyLanguage();
+            _statusMessage = GetString("Status_Ready");
 
             RefreshStats();
             RefreshPlayerCard();
             RefreshCurrentAccountFlags();
-            RefreshJavaVersion();
             RefreshVersionTexts(_selectedVersion);
 
-            _ = RunPreloadAsync();
+            // 启动期预加载统一由 MainWindow 的美西螈风启动管线分阶段调度，
+            // 避免窗口尚未完成首帧渲染就在构造函数里并发解码壁纸、扫 Java 与拉取 12 张网络图导致冷启动卡顿。
         }
 
         /// <summary>
@@ -769,7 +871,7 @@ namespace TsuruLauncher.ViewModels
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher != null && !dispatcher.CheckAccess())
             {
-                dispatcher.Invoke(new Action(UpdateHasVersions));
+                dispatcher.BeginInvoke(new Action(UpdateHasVersions));
                 return;
             }
 
@@ -821,63 +923,60 @@ namespace TsuruLauncher.ViewModels
             VersionSubtitle = string.Join(" · ", parts);
         }
 
-        /// <summary>Scans the selected version folder for mods/saves counts.</summary>
+        /// <summary>Scans the selected version folder for mods/saves counts (off UI thread).</summary>
         public void RefreshLibraryStats()
         {
             VersionCountText = GameVersions.Count.ToString();
-
-            int mods = 0, saves = 0;
             string dir = SelectedVersion?.GameDir ?? string.Empty;
-            try
-            {
-                if (!string.IsNullOrEmpty(dir) && System.IO.Directory.Exists(dir))
-                {
-                    string modsDir = System.IO.Path.Combine(dir, "mods");
-                    if (System.IO.Directory.Exists(modsDir))
-                    {
-                        mods = System.IO.Directory.GetFiles(modsDir, "*.jar").Length
-                             + System.IO.Directory.GetFiles(modsDir, "*.jar.disabled").Length;
-                    }
-
-                    string savesDir = System.IO.Path.Combine(dir, "saves");
-                    if (System.IO.Directory.Exists(savesDir))
-                        saves = System.IO.Directory.GetDirectories(savesDir).Length;
-                }
-            }
-            catch { }
-
-            ModCountText = mods.ToString();
-            SaveCountText = saves.ToString();
             GameDirText = string.IsNullOrEmpty(dir) ? "未设置" : dir;
-
-            RefreshRecentWorlds(dir);
             OnPropertyChanged(nameof(GreetingText));
-        }
 
-        /// <summary>按修改时间取最近的世界（Axolotl 首页的 Recent Worlds 小组件）。</summary>
-        private void RefreshRecentWorlds(string gameDir)
-        {
-            RecentWorlds.Clear();
-            try
+            int seq = System.Threading.Interlocked.Increment(ref _libraryStatsVersion);
+            _ = Task.Run(() =>
             {
-                string savesDir = System.IO.Path.Combine(gameDir ?? string.Empty, "saves");
-                if (!string.IsNullOrEmpty(gameDir) && System.IO.Directory.Exists(savesDir))
+                int mods = 0, saves = 0;
+                var worlds = new List<Models.WorldEntry>();
+                try
                 {
-                    foreach (var info in new System.IO.DirectoryInfo(savesDir).GetDirectories()
-                        .OrderByDescending(d => d.LastWriteTime)
-                        .Take(4))
+                    if (!string.IsNullOrEmpty(dir) && System.IO.Directory.Exists(dir))
                     {
-                        RecentWorlds.Add(new Models.WorldEntry
+                        string modsDir = System.IO.Path.Combine(dir, "mods");
+                        if (System.IO.Directory.Exists(modsDir))
                         {
-                            Name = info.Name,
-                            Path = info.FullName,
-                            Detail = RelativeTime(info.LastWriteTime)
-                        });
+                            mods = System.IO.Directory.GetFiles(modsDir, "*.jar").Length
+                                 + System.IO.Directory.GetFiles(modsDir, "*.jar.disabled").Length;
+                        }
+
+                        string savesDir = System.IO.Path.Combine(dir, "saves");
+                        if (System.IO.Directory.Exists(savesDir))
+                        {
+                            var dirs = new System.IO.DirectoryInfo(savesDir).GetDirectories();
+                            saves = dirs.Length;
+                            foreach (var info in dirs.OrderByDescending(d => d.LastWriteTime).Take(4))
+                            {
+                                worlds.Add(new Models.WorldEntry
+                                {
+                                    Name = info.Name,
+                                    Path = info.FullName,
+                                    Detail = RelativeTime(info.LastWriteTime)
+                                });
+                            }
+                        }
                     }
                 }
-            }
-            catch { }
-            HasRecentWorlds = RecentWorlds.Count > 0;
+                catch { }
+
+                if (seq != System.Threading.Volatile.Read(ref _libraryStatsVersion)) return;
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    if (seq != System.Threading.Volatile.Read(ref _libraryStatsVersion)) return;
+                    ModCountText = mods.ToString();
+                    SaveCountText = saves.ToString();
+                    RecentWorlds.Clear();
+                    foreach (var w in worlds) RecentWorlds.Add(w);
+                    HasRecentWorlds = RecentWorlds.Count > 0;
+                });
+            });
         }
 
         private static string RelativeTime(System.DateTime time)
@@ -955,14 +1054,12 @@ namespace TsuruLauncher.ViewModels
             string current = CurrentVersionText.TrimStart('v');
             try
             {
-                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-                http.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/" + current);
-                string html = await http.GetStringAsync("https://tsuru.ink/");
+                string html = await _updateHttpClient.GetStringAsync("https://tsuru.ink/");
 
                 var m = System.Text.RegularExpressions.Regex.Match(html, @"v(\d+\.\d+\.\d+)");
                 if (!m.Success)
                 {
-                    Controls.iOS26Dialog.Show("无法从官网获取版本号，请稍后再试。", "检查更新");
+                    Controls.iOS26Dialog.Show("无法从官网获取版本号，请稍后再试。", "检查更新", DialogIcon.Warning);
                     return;
                 }
 
@@ -970,7 +1067,8 @@ namespace TsuruLauncher.ViewModels
                 if (Version.TryParse(latest, out var lv) && Version.TryParse(current, out var cv) && lv > cv)
                 {
                     bool? go = Controls.iOS26Dialog.Show(
-                        $"发现新版本 {latest}（当前 {current}）。\n\n是否打开下载页面？", "检查更新");
+                        $"发现新版本 {latest}（当前 {current}）。\n\n是否打开下载页面？",
+                        "检查更新", DialogIcon.Info, DialogButtons.YesNo);
                     if (go == true)
                     {
                         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
@@ -979,13 +1077,13 @@ namespace TsuruLauncher.ViewModels
                 }
                 else
                 {
-                    Controls.iOS26Dialog.Show($"已是最新版本（{current}）。", "检查更新");
+                    Controls.iOS26Dialog.Show($"已是最新版本（{current}）。", "检查更新", DialogIcon.Success);
                 }
             }
             catch (Exception ex)
             {
                 Utilities.Logger.LogError(ex, "CheckUpdate");
-                Controls.iOS26Dialog.Show("检查更新失败：网络不可用。", "检查更新");
+                Controls.iOS26Dialog.Show("检查更新失败：网络不可用。", "检查更新", DialogIcon.Error);
             }
         }
 
@@ -1021,37 +1119,68 @@ namespace TsuruLauncher.ViewModels
 
             PlayerName = acc.Username;
             OnPropertyChanged(nameof(GreetingText));
-            bool ms = acc.Type == AccountType.Microsoft;
-            PlayerStatus = ms ? "正版" : "离线";
-            string tail = string.IsNullOrEmpty(acc.Uuid)
-                ? "—"
-                : acc.Uuid.Replace("-", "")[^Math.Min(4, acc.Uuid.Replace("-", "").Length)..];
-            PlayerDetail = ms ? $"正版账户 · UUID 尾号 {tail}" : $"离线账户 · UUID 尾号 {tail}";
+            string cleanUuid = string.IsNullOrEmpty(acc.Uuid) ? "" : acc.Uuid.Replace("-", "");
+            string tail = cleanUuid.Length == 0 ? "—" : cleanUuid[^Math.Min(4, cleanUuid.Length)..];
+            switch (acc.Type)
+            {
+                case AccountType.Microsoft:
+                    PlayerStatus = "正版";
+                    PlayerDetail = $"正版账户 · UUID 尾号 {tail}";
+                    break;
+                case AccountType.Yggdrasil:
+                    PlayerStatus = "外置";
+                    PlayerDetail = $"外置账户 · UUID 尾号 {tail}";
+                    break;
+                default:
+                    PlayerStatus = "离线";
+                    PlayerDetail = $"离线账户 · UUID 尾号 {tail}";
+                    break;
+            }
         }
 
-        /// <summary>Detects the best available Java for the dashboard (background).</summary>
-        public void RefreshJavaVersion()
+        /// <summary>Detects the best available Java for the dashboard (background, deduplicated).</summary>
+        public void RefreshJavaVersion(bool force = false) => _ = RefreshJavaVersionAsync(force);
+
+        public Task RefreshJavaVersionAsync(bool force = false)
         {
-            _ = Task.Run(() =>
+            if (!force && (DateTime.UtcNow - _lastJavaScanUtc).TotalSeconds < 12) return Task.CompletedTask;
+            if (System.Threading.Interlocked.Exchange(ref _javaScanInFlight, 1) == 1) return Task.CompletedTask;
+
+            return Task.Run(async () =>
             {
                 string text = "未检测";
                 try
                 {
-                    var installs = new JavaService().FindInstallations();
+                    var javaSvc = new JavaService();
+                    var installs = javaSvc.FindInstallations();
                     if (installs.Count > 0)
                     {
                         var best = installs
-                            .OrderByDescending(j => new JavaService().GetMajorVersion(j.Version))
+                            .OrderByDescending(j => javaSvc.GetMajorVersion(j.Version))
                             .First();
-                        text = best.Version ?? "已安装";
-                        // Trim verbose vendor strings like "17.0.5+8-LTS"
-                        int cut = text.IndexOf('+');
-                        if (cut > 0) text = text[..cut];
+                        int major = javaSvc.GetMajorVersion(best.Version);
+                        if (major > 0)
+                        {
+                            text = $"Java {major}";
+                        }
+                        else
+                        {
+                            text = best.Version ?? "已安装";
+                            int cut = text.IndexOf('+');
+                            if (cut > 0) text = text[..cut];
+                        }
                     }
                 }
                 catch { }
+                finally
+                {
+                    _lastJavaScanUtc = DateTime.UtcNow;
+                    System.Threading.Volatile.Write(ref _javaScanInFlight, 0);
+                }
 
-                Application.Current?.Dispatcher.Invoke(() => JavaVersionText = text);
+                var disp = Application.Current?.Dispatcher;
+                if (disp != null)
+                    await disp.InvokeAsync(() => JavaVersionText = text);
             });
         }
 
@@ -1104,28 +1233,92 @@ namespace TsuruLauncher.ViewModels
             _ => n.ToString()
         };
 
-        private async Task RunPreloadAsync()
+        /// <summary>
+        /// 仅加载并预渲染本地壁纸（含离屏柔焦），供启动预加载阶段并行调用，且自动去重。
+        /// </summary>
+        public Task EnsureBackgroundReadyAsync()
         {
-            IsPreloading = true;
+            if (BackgroundImage != null) return Task.CompletedTask;
+            _bgLoadTask ??= LoadBackgroundAndBlurAsync();
+            return _bgLoadTask;
+        }
 
-            BackgroundOpacity = _configService.Settings.BackgroundOpacity;
-            BlurEffectRadius = _configService.Settings.BlurEffectRadius;
-
+        private async Task LoadBackgroundAndBlurAsync()
+        {
             try
             {
+                BackgroundOpacity = _configService.Settings.BackgroundOpacity;
+                BlurEffectRadius = _configService.Settings.BlurEffectRadius;
                 await LoadBackgroundAsync();
+                if (BackgroundImage != null && BlurEffectRadius > 0.5)
+                    await RefreshRenderedBackgroundAsync(debounceMs: 0);
             }
             catch (System.Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Load background failed: {ex.Message}");
                 BackgroundImage = PreloadService.LoadDefaultBackground();
             }
+        }
 
-            PreloadService.ProgressChanged += (s, e) =>
+        private Task? _networkPreloadTask;
+
+        /// <summary>
+        /// 在开屏预加载阶段完成在线版本清单与热门资源缓存，
+        /// 保证进入主界面后不再后台抢占 UI 线程或跳出预加载弹窗；
+        /// 若断网/极端慢网则按 <paramref name="timeoutMs"/> 优雅放行，绝不永久卡死开屏。
+        /// </summary>
+        public async Task PreloadNetworkDuringSplashAsync(Action<double, string>? onProgress = null, int timeoutMs = 8000)
+        {
+            if (!_networkPreloadStarted)
+            {
+                _networkPreloadStarted = true;
+                _networkPreloadTask = RunPreloadAsync();
+            }
+
+            EventHandler<PreloadProgressEventArgs>? handler = null;
+            if (onProgress != null)
+            {
+                handler = (_, e) => onProgress(e.OverallProgress, e.CurrentTask);
+                PreloadService.ProgressChanged += handler;
+            }
+
+            try
+            {
+                if (_networkPreloadTask != null)
+                    await Task.WhenAny(_networkPreloadTask, Task.Delay(timeoutMs));
+            }
+            finally
+            {
+                if (handler != null) PreloadService.ProgressChanged -= handler;
+            }
+
+            // 只要拿到了在线数据，立刻在开屏遮罩后刷好新闻，避免进入主页后再跳一次布局
+            var disp = Application.Current?.Dispatcher;
+            if (disp != null)
+                await disp.InvokeAsync(RefreshNews);
+        }
+
+        /// <summary>
+        /// 启动网络侧后台预加载（兼容旧调用方）。
+        /// </summary>
+        public void StartNetworkPreload()
+        {
+            if (_networkPreloadStarted) return;
+            _networkPreloadStarted = true;
+            _networkPreloadTask = RunPreloadAsync();
+        }
+
+        private async Task RunPreloadAsync()
+        {
+            IsPreloading = true;
+            await EnsureBackgroundReadyAsync();
+
+            EventHandler<PreloadProgressEventArgs> onProgress = (s, e) =>
             {
                 int progress = (int)(e.OverallProgress * 100);
                 PreloadProgressChanged?.Invoke(progress, e.CurrentTask);
             };
+            PreloadService.ProgressChanged += onProgress;
 
             try
             {
@@ -1137,12 +1330,13 @@ namespace TsuruLauncher.ViewModels
             }
             finally
             {
+                PreloadService.ProgressChanged -= onProgress;
                 // ⚠ 必须用 finally：原来复位和 PreloadCompleted 都在 try/catch 之后，
                 //   只要 Dispatcher 在关窗时已经不可用、或 PreloadService 内部有异常逃逸，
                 //   这两步就都执行不到 —— 右栏那条「正在预加载资源…」会一直挂着不消失。
                 try
                 {
-                    Application.Current?.Dispatcher.Invoke(() =>
+                    Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
                         IsPreloading = false;
                         RefreshNews();
@@ -1159,10 +1353,13 @@ namespace TsuruLauncher.ViewModels
 
         private void ApplyLanguage()
         {
-            if (!string.IsNullOrEmpty(_configService.Settings.Language))
-            {
-                App.SwitchLanguage(_configService.Settings.Language);
-            }
+            // 若 App.Application_Startup 已提前加载了对应语言词典，跳过二次替换，避免冷启动重绑风暴
+            string lang = _configService.Settings.Language;
+            if (string.IsNullOrEmpty(lang)) return;
+            bool alreadyLoaded = Application.Current?.Resources.MergedDictionaries
+                .Any(d => d.Source != null && d.Source.OriginalString.Contains(lang, StringComparison.OrdinalIgnoreCase)) == true;
+            if (!alreadyLoaded)
+                App.SwitchLanguage(lang);
         }
 
         public async Task LoadBackgroundAsync()
@@ -1176,14 +1373,19 @@ namespace TsuruLauncher.ViewModels
 
                 if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path))
                 {
-                    byte[] imageData = await Task.Run(() => System.IO.File.ReadAllBytesAsync(path));
-                    var bitmap = new BitmapImage();
-                    bitmap.BeginInit();
-                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.DecodePixelWidth = 1920;
-                    bitmap.StreamSource = new System.IO.MemoryStream(imageData);
-                    bitmap.EndInit();
-                    bitmap.Freeze();
+                    var bitmap = await Task.Run(() =>
+                    {
+                        byte[] imageData = System.IO.File.ReadAllBytes(path);
+                        using var ms = new System.IO.MemoryStream(imageData);
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.DecodePixelWidth = 1920;
+                        bmp.StreamSource = ms;
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        return bmp;
+                    });
                     BackgroundImage = bitmap;
                 }
                 else
@@ -1225,29 +1427,59 @@ namespace TsuruLauncher.ViewModels
         
         public async Task LoadVersionsAsync()
         {
-            await Task.Run(() =>
+            var versions = await Task.Run(() =>
             {
-                string dotMinecraft = _configService.Settings.GamePath;
+                string originalPath = _configService.Settings.GamePath;
+                string dotMinecraft = originalPath;
                 if (string.IsNullOrEmpty(dotMinecraft) || !System.IO.Directory.Exists(dotMinecraft))
                 {
-                     dotMinecraft = System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData), ".minecraft");
+                    dotMinecraft = System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData), ".minecraft");
                 }
-                
-                _configService.Settings.GamePath = dotMinecraft;
-                _configService.SaveConfigDebounced();
+
+                if (!string.Equals(originalPath, dotMinecraft, StringComparison.OrdinalIgnoreCase))
+                {
+                    _configService.Settings.GamePath = dotMinecraft;
+                    _configService.SaveConfigDebounced();
+                }
 
                 if (!System.IO.Directory.Exists(dotMinecraft))
                 {
-                    try { System.IO.Directory.CreateDirectory(dotMinecraft); } catch {}
+                    try { System.IO.Directory.CreateDirectory(dotMinecraft); } catch { }
                 }
-                
-                var versions = _gameService.ScanVersions(dotMinecraft, _configService.Settings.VersionIsolation);
-                Application.Current.Dispatcher.Invoke(() =>
+
+                return _gameService.ScanVersions(dotMinecraft, _configService.Settings.VersionIsolation);
+            });
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null) return;
+
+            await dispatcher.InvokeAsync(() =>
+            {
+                // 如果版本集合完全一致，直接跳过重建，避免切回窗口时闪烁和无意义的列表重绘
+                bool unchanged = GameVersions.Count == versions.Count;
+                if (unchanged)
+                {
+                    for (int i = 0; i < versions.Count; i++)
+                    {
+                        var cur = GameVersions[i];
+                        var nxt = versions[i];
+                        if (!string.Equals(cur.Id, nxt.Id, StringComparison.Ordinal) ||
+                            !string.Equals(cur.GameDir, nxt.GameDir, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(cur.CustomJavaPath, nxt.CustomJavaPath, StringComparison.OrdinalIgnoreCase) ||
+                            cur.RequiredJavaVersion != nxt.RequiredJavaVersion)
+                        {
+                            unchanged = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (!unchanged)
                 {
                     string? prevSelectedId = SelectedVersion?.Id;
                     GameVersions.Clear();
-                    foreach(var v in versions) GameVersions.Add(v);
-                    
+                    foreach (var v in versions) GameVersions.Add(v);
+
                     if (prevSelectedId != null)
                     {
                         var match = GameVersions.FirstOrDefault(v => v.Id == prevSelectedId);
@@ -1255,14 +1487,17 @@ namespace TsuruLauncher.ViewModels
                     }
                     else if (GameVersions.Any())
                     {
-                        // First launch of the session: restore the last used version
                         var lastId = _configService.Settings.LastSelectedVersionId;
                         var lastMatch = !string.IsNullOrEmpty(lastId)
                             ? GameVersions.FirstOrDefault(v => v.Id == lastId)
                             : null;
                         SelectedVersion = lastMatch ?? GameVersions.First();
                     }
-                });
+                    else
+                    {
+                        SelectedVersion = null;
+                    }
+                }
             });
 
             // 加载完成后强制同步一次（集合事件之外的双保险），并刷新首页文案
@@ -1275,32 +1510,40 @@ namespace TsuruLauncher.ViewModels
         [RelayCommand]
         private async Task LaunchGame()
         {
+            if (IsLaunching) return;
+
             TsuruLauncher.Utilities.Logger.LogInfo($"[Launch] LaunchGame invoked version={SelectedVersion?.Id ?? "<none>"}");
 
             if (SelectedVersion == null) { iOS26Dialog.Show(GetString("Msg_NoVersion")); return; }
             if (AccountManager.CurrentAccount == null) { iOS26Dialog.Show(GetString("Msg_NoAccount")); return; }
 
-            string versionJsonPath = System.IO.Path.Combine(SelectedVersion.RootPath, "versions", SelectedVersion.Id, $"{SelectedVersion.Id}.json");
+            var targetVersion = SelectedVersion;
+            var targetAccount = AccountManager.CurrentAccount;
+
+            string versionJsonPath = System.IO.Path.Combine(targetVersion.RootPath, "versions", targetVersion.Id, $"{targetVersion.Id}.json");
             if (!System.IO.File.Exists(versionJsonPath))
             {
-                iOS26Dialog.Show($"版本 \"{SelectedVersion.Id}\" 的文件已不存在，可能已被外部删除。\n请刷新版本列表。", "版本缺失", DialogIcon.Warning);
+                iOS26Dialog.Show($"版本 \"{targetVersion.Id}\" 的文件已不存在，可能已被外部删除。\n请刷新版本列表。", "版本缺失", DialogIcon.Warning);
                 await LoadVersionsAsync();
                 return;
             }
 
-            // Resolve Java Path
-            string javaPath = SelectedVersion.CustomJavaPath;
+            IsLaunching = true;
+            StatusMessage = "正在检测 Java 环境...";
 
-            // 1. Smart Selection: If no custom path, try to find the best matching Java version automatically
+            // Resolve Java Path on background thread so UI never freezes during registry/disk scan
+            string javaPath = targetVersion.CustomJavaPath;
+
             if (string.IsNullOrWhiteSpace(javaPath))
             {
-                // Re-scan so a Java installed since the last scan is found
-                _javaService.ClearCache();
-                // Pass the required version (e.g. 8 or 17) to find a specific match
-                var bestMatch = _javaService.AutoDetectBestJava(SelectedVersion.RequiredJavaVersion);
+                var bestMatch = await Task.Run(() =>
+                {
+                    _javaService.ClearCache();
+                    return _javaService.AutoDetectBestJava(targetVersion.RequiredJavaVersion);
+                });
                 if (!string.IsNullOrEmpty(bestMatch))
                 {
-                   javaPath = bestMatch;
+                    javaPath = bestMatch;
                 }
             }
 
@@ -1313,11 +1556,10 @@ namespace TsuruLauncher.ViewModels
             // 3. Final Check: If still missing or invalid, try to find ANY Java (last resort)
             if (string.IsNullOrWhiteSpace(javaPath) || !System.IO.File.Exists(javaPath))
             {
-                var detected = _javaService.AutoDetectBestJava(0); 
+                var detected = await Task.Run(() => _javaService.AutoDetectBestJava(0));
                 if (detected != null)
                 {
                     javaPath = detected;
-                    // Only save to Global if Global was empty
                     if (string.IsNullOrWhiteSpace(_configService.Settings.JavaPath))
                     {
                         _configService.Settings.JavaPath = javaPath;
@@ -1326,8 +1568,11 @@ namespace TsuruLauncher.ViewModels
                 }
                 else
                 {
+                    IsLaunching = false;
+                    StatusMessage = GetString("Status_Ready");
+
                     // Nothing usable locally — offer to fetch a matching runtime
-                    int need = SelectedVersion.RequiredJavaVersion;
+                    int need = targetVersion.RequiredJavaVersion;
                     bool accepted = iOS26Dialog.Show(
                         $"未找到可用的 Java {need}。\n\n是否自动下载并安装 Java {need} 运行时？\n（来自 Adoptium / Eclipse Temurin，约 40–60 MB）",
                         "需要 Java 运行时", DialogIcon.Warning, DialogButtons.YesNo) == true;
@@ -1343,7 +1588,7 @@ namespace TsuruLauncher.ViewModels
                         IsLaunching = true;
                         StatusMessage = $"正在准备 Java {need}...";
                         var javaStatus = new Progress<string>(s =>
-                            Application.Current.Dispatcher.Invoke(() => StatusMessage = s));
+                            Application.Current?.Dispatcher.BeginInvoke(() => StatusMessage = s));
                         var javaProgress = new Progress<double>(_ => { });
 
                         javaPath = await Services.JavaRuntimeService.EnsureAsync(need, javaProgress, javaStatus);
@@ -1361,124 +1606,117 @@ namespace TsuruLauncher.ViewModels
                     }
                 }
             }
-            
-            try 
+
+            try
             {
-               IsLaunching = true;
-               StatusMessage = GetString("Status_Checking");
-               TsuruLauncher.Utilities.Logger.LogInfo(
-                   $"[Launch] state IsLaunching={IsLaunching} status={StatusMessage} java={javaPath}");
+                IsLaunching = true;
+                StatusMessage = GetString("Status_Checking");
+                TsuruLauncher.Utilities.Logger.LogInfo(
+                    $"[Launch] state IsLaunching={IsLaunching} status={StatusMessage} java={javaPath}");
 
-               // Pre-launch checks
-               var analyzer = new CrashAnalyzerService();
-               string? conflictWarning = await analyzer.CheckForConflictsAsync(SelectedVersion.GameDir);
-               if (conflictWarning != null)
-               {
-                   if (iOS26Dialog.Show($"潜在模组冲突:\n{conflictWarning}\n\n是否继续？", GetString("Title_Warning"), DialogIcon.Warning, DialogButtons.YesNo) != true)
-                   {
-                       IsLaunching = false;
-                       StatusMessage = GetString("Status_Ready");
-                       return;
-                   }
-               }
+                // Pre-launch checks
+                var analyzer = new CrashAnalyzerService();
+                string? conflictWarning = await analyzer.CheckForConflictsAsync(targetVersion.GameDir);
+                if (conflictWarning != null)
+                {
+                    if (iOS26Dialog.Show($"潜在模组冲突:\n{conflictWarning}\n\n是否继续？", GetString("Title_Warning"), DialogIcon.Warning, DialogButtons.YesNo) != true)
+                    {
+                        IsLaunching = false;
+                        StatusMessage = GetString("Status_Ready");
+                        return;
+                    }
+                }
 
-               // 实时日志窗口（PCL2 风格）：显示启动参数、stdout / stderr 与退出码
-               Services.LaunchLogHub.BeginSession(SelectedVersion.Id);
-               if (_configService.Settings.ShowLaunchLog)
-               {
-                   Views.LaunchLogWindow.ShowWindow(SelectedVersion.Id);
-               }
+                // 实时日志窗口（PCL2 风格）：显示启动参数、stdout / stderr 与退出码
+                Services.LaunchLogHub.BeginSession(targetVersion.Id);
+                if (_configService.Settings.ShowLaunchLog)
+                {
+                    Views.LaunchLogWindow.ShowWindow(targetVersion.Id);
+                }
 
-               var process = await _launchService.LaunchGameAsync(SelectedVersion, AccountManager.CurrentAccount, _configService.Settings.MaxRam, javaPath, 
-                   (status) => 
-                   {
-                       // Update status from LaunchService
-                       Services.LaunchLogHub.SetStatus(status, -1);
-                       Application.Current.Dispatcher.Invoke(() => StatusMessage = status);
-                   },
-                   (progress) => 
-                   {
-                       // Update progress (if needed)
-                       Application.Current.Dispatcher.Invoke(() => 
-                       {
-                           Services.LaunchLogHub.SetStatus("", progress);
-                       });
-                   });
+                using var process = await _launchService.LaunchGameAsync(targetVersion, targetAccount, _configService.Settings.MaxRam, javaPath,
+                    (status) =>
+                    {
+                        Services.LaunchLogHub.SetStatus(status, -1);
+                        Application.Current?.Dispatcher.BeginInvoke(() => StatusMessage = status);
+                    },
+                    (progress) =>
+                    {
+                        Application.Current?.Dispatcher.BeginInvoke(() =>
+                        {
+                            Services.LaunchLogHub.SetStatus("", progress);
+                        });
+                    });
 
-               if (process != null)
-               {
-                   // Record launch statistics for the dashboard
-                   var launchStart = DateTime.UtcNow;
-                   _configService.Settings.LaunchCount++;
-                   _configService.Settings.LastLaunchUtc = launchStart.ToString("o");
-                   _configService.SaveConfigDebounced();
-                   RefreshStats();
+                if (process != null)
+                {
+                    var launchStart = DateTime.UtcNow;
+                    _configService.Settings.LaunchCount++;
+                    _configService.Settings.LastLaunchUtc = launchStart.ToString("o");
+                    _configService.SaveConfigDebounced();
+                    RefreshStats();
 
-                   // Apply Launcher Visibility
-                   int visibility = _configService.Settings.LauncherVisibility;
-                   if (visibility == 2) // Close
-                   {
-                       Application.Current.Shutdown();
-                       return;
-                   }
-                   
-                   if (visibility == 1) // Hide
-                   {
-                       Application.Current.MainWindow.Hide();
-                   }
+                    int visibility = _configService.Settings.LauncherVisibility;
+                    if (visibility == 2) // Close
+                    {
+                        Application.Current?.Shutdown();
+                        return;
+                    }
 
-                   StatusMessage = GetString("Status_Running");
-                   await process.WaitForExitAsync();
+                    if (visibility == 1) // Hide
+                    {
+                        Application.Current?.MainWindow?.Hide();
+                    }
 
-                   // Accumulate play time when the game exits
-                   long played = (long)(DateTime.UtcNow - launchStart).TotalSeconds;
-                   if (played > 0 && played < 24 * 3600)
-                   {
-                       _configService.Settings.TotalPlaySeconds += played;
-                       _configService.SaveConfigDebounced();
-                   }
-                   RefreshStats();
-                   
-                   // Restore Visibility if Hidden
-                   if (visibility == 1)
-                   {
-                       Application.Current.MainWindow.Show();
-                       Application.Current.MainWindow.WindowState = WindowState.Normal;
-                       Application.Current.MainWindow.Activate();
-                   }
+                    StatusMessage = GetString("Status_Running");
+                    await process.WaitForExitAsync();
 
-                   IsLaunching = false;
-                   StatusMessage = GetString("Status_Ready");
-                   Services.LaunchLogHub.EndSession("游戏已退出（退出码 " + process.ExitCode + "）");
+                    long played = (long)(DateTime.UtcNow - launchStart).TotalSeconds;
+                    if (played > 0 && played < 24 * 3600)
+                    {
+                        _configService.Settings.TotalPlaySeconds += played;
+                        _configService.SaveConfigDebounced();
+                    }
+                    RefreshStats();
 
-                   if (process.ExitCode != 0)
-                   {
-                       var crashAnalyzer = new CrashAnalyzerService();
-                       var result = await crashAnalyzer.AnalyzeAsync(SelectedVersion.GameDir);
-                       
-                       if (result.IsCrashDetected)
-                       {
-                           iOS26Dialog.Show($"游戏崩溃！\n\n原因: {result.Cause}\n解决方案: {result.Solution}", GetString("Title_Crash"), DialogIcon.Error);
-                       }
-                       else
-                       {
-                            iOS26Dialog.Show($"游戏退出，退出码: {process.ExitCode}。请查看日志获取详情。", GetString("Title_GameExited"), DialogIcon.Warning);
-                       }
-                   }
-               }
-               else
-               {
-                   // Process failed to start: restore UI state so the user can retry
-                   IsLaunching = false;
-                   StatusMessage = GetString("Status_Ready");
-                   Services.LaunchLogHub.EndSession("启动失败：游戏进程没有成功拉起");
-               }
+                    if (visibility == 1 && Application.Current?.MainWindow is Window mainWin)
+                    {
+                        mainWin.Show();
+                        mainWin.WindowState = WindowState.Normal;
+                        mainWin.Activate();
+                    }
+
+                    int exitCode = process.ExitCode;
+                    IsLaunching = false;
+                    StatusMessage = GetString("Status_Ready");
+                    Services.LaunchLogHub.EndSession("游戏已退出（退出码 " + exitCode + "）");
+
+                    if (exitCode != 0)
+                    {
+                        var crashAnalyzer = new CrashAnalyzerService();
+                        var result = await crashAnalyzer.AnalyzeAsync(targetVersion.GameDir);
+
+                        if (result.IsCrashDetected)
+                        {
+                            iOS26Dialog.Show($"游戏崩溃！\n\n原因: {result.Cause}\n解决方案: {result.Solution}", GetString("Title_Crash"), DialogIcon.Error);
+                        }
+                        else
+                        {
+                            iOS26Dialog.Show($"游戏退出，退出码: {exitCode}。请查看日志获取详情。", GetString("Title_GameExited"), DialogIcon.Warning);
+                        }
+                    }
+                }
+                else
+                {
+                    IsLaunching = false;
+                    StatusMessage = GetString("Status_Ready");
+                    Services.LaunchLogHub.EndSession("启动失败：游戏进程没有成功拉起");
+                }
             }
             catch (System.Exception ex)
             {
-                // Ensure window is shown if launch fails
-                Application.Current.MainWindow.Show();
-                
+                try { Application.Current?.MainWindow?.Show(); } catch { }
+
                 IsLaunching = false;
                 StatusMessage = GetString("Status_Failed");
                 Services.LaunchLogHub.EndSession("启动失败：" + ex.Message);

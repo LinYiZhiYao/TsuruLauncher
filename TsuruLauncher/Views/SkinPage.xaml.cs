@@ -62,26 +62,6 @@ namespace TsuruLauncher.Views
                 StartFollowDiagnostic();
                 if (Vm != null) FadeShadow(Vm.PreviewSkin != null, animate: false);
 
-                // 把「取当前账号」的方式交给 VM —— SkinPage 的 DataContext 是 SkinViewModel，
-                // 拿不到 MainViewModel，所以从宿主窗口那边取。
-                // 传委托而不是快照：这样用户登录完再切到「官方皮肤」就能拿到最新账号。
-                // 每次页面显示都检查一下账号有没有换过
-                IsVisibleChanged += (_, e) => { if (e.NewValue is true) Vm?.OnPageShown(); };
-
-                // ⚠⚠ 光靠 IsVisibleChanged 不够 ——
-                //   用户可能**在皮肤页里直接切账号**（右侧账号面板），这时页面一直可见、
-                //   IsVisibleChanged 不触发，皮肤页就会继续显示上一个账号的状态。
-                //   `AccountManager.CurrentAccount` 是 [ObservableProperty]，
-                //   切账号只会发 PropertyChanged（**不发 AccountsChanged**），所以监听它。
-                if (Application.Current.MainWindow?.DataContext is ViewModels.MainViewModel mainVm)
-                {
-                    mainVm.AccountManager.PropertyChanged += (_, e) =>
-                    {
-                        if (e.PropertyName == nameof(Services.AccountManager.CurrentAccount))
-                            Vm?.OnPageShown();
-                    };
-                }
-
                 Vm?.SetAccountProvider(() =>
                     (Application.Current.MainWindow?.DataContext as ViewModels.MainViewModel)
                         ?.AccountManager.CurrentAccount);
@@ -91,7 +71,7 @@ namespace TsuruLauncher.Views
                 Loaded += async (_, __) =>
                 {
                     await System.Threading.Tasks.Task.Delay(2500).ConfigureAwait(true);
-                    Dispatcher.BeginInvoke(RunSkinSelfTest, System.Windows.Threading.DispatcherPriority.Background);
+                    _ = Dispatcher.BeginInvoke(RunSkinSelfTest, System.Windows.Threading.DispatcherPriority.Background);
                 };
 
             HookSkinViewModel(DataContext as SkinViewModel);
@@ -148,41 +128,55 @@ namespace TsuruLauncher.Views
                 HookSkinViewModel(DataContext as SkinViewModel);
                 Vm?.OnPageShown();
             };
+
+            // 在皮肤页内通过右侧账号面板切换账号时实时刷新
+            if (Application.Current?.MainWindow?.DataContext is ViewModels.MainViewModel mainVm)
+            {
+                mainVm.AccountManager.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(Services.AccountManager.CurrentAccount))
+                        Vm?.OnPageShown();
+                };
+            }
         }
 
+        private static readonly Thickness BaseRootMargin = new(24, 20, 24, 20);
+        private int _slideToken;
+
         /// <summary>
-        /// 皮肤页的进场位移 —— 用 <see cref="FrameworkElement.LayoutTransform"/>，而不是 RenderTransform。
+        /// 皮肤页进场滑动 —— 使用 <see cref="ThicknessAnimation"/> 动画根容器 <see cref="FrameworkElement.Margin"/>。
         ///
-        /// 为什么：页面正中那个角色是 WebView2（HwndHost），它的**原生窗口位置只在布局阶段同步**。
-        /// 页面级那套位移走 RenderTransform（渲染层变换、不触发布局），所以页面平滑上移时
-        /// 角色会停在原地 —— 观感就是「角色和页面平移不一致」。
-        /// LayoutTransform 会触发布局，HwndHost 就跟着一起动了。
-        ///
-        /// 位移跑完立刻把 LayoutTransform 摘掉，不让页面长期背着每帧布局的开销。
+        /// 之前误用 <c>LayoutTransform = TranslateTransform</c>：WPF 规范明确忽略 LayoutTransform 中的平移，
+        /// 导致皮肤页进场没有位移、与其他 5 个页面手感明显不同。改用上下对称偏移 Margin（高度恒定）
+        /// 既真正触发布局让 WebView2（HwndHost）3D 角色同步丝滑滑入，又与其他页完全共用
+        /// <see cref="AxolotlMotion.PageEnterSlidePx"/> / <see cref="AxolotlMotion.PageEnterSlideMs"/> /
+        /// <see cref="AxolotlMotion.PageEnterMoveEase"/> 曲线和前进/后退方向。
         /// </summary>
-        public void PlayLayoutSlideIn()
+        public void PlayLayoutSlideIn(bool isForward = true)
         {
             try
             {
-                Utilities.Logger.LogInfo(
-                    $"[Skin] PlayLayoutSlideIn animations={PageTransition.AnimationsEnabled} " +
-                    $"content={(Content?.GetType().Name ?? "null")}");
-
                 if (!PageTransition.AnimationsEnabled) return;
                 if (Content is not FrameworkElement root) return;
 
-                var slide = new TranslateTransform(0, AxolotlMotion.PageEnterSlidePx);
-                root.LayoutTransform = slide;
+                double offset = isForward ? AxolotlMotion.PageEnterSlidePx : -AxolotlMotion.PageEnterSlidePx;
+                var from = new Thickness(BaseRootMargin.Left, BaseRootMargin.Top + offset, BaseRootMargin.Right, BaseRootMargin.Bottom - offset);
 
-                var anim = new System.Windows.Media.Animation.DoubleAnimation(
-                    AxolotlMotion.PageEnterSlidePx, 0,
-                    AxolotlMotion.Ms(AxolotlMotion.PageEnterSlideMs))
+                int token = ++_slideToken;
+                root.BeginAnimation(FrameworkElement.MarginProperty, null);
+                root.Margin = from;
+
+                var anim = new ThicknessAnimation(from, BaseRootMargin, AxolotlMotion.Ms(AxolotlMotion.PageEnterSlideMs))
                 {
                     EasingFunction = AxolotlMotion.PageEnterMoveEase,
                 };
-                // ⚠ 跑完**不摘除** LayoutTransform：摘除本身会再触发一次布局，
-                //   而值归零的 TranslateTransform 就是恒等变换，长期开销可以忽略。
-                slide.BeginAnimation(TranslateTransform.YProperty, anim);
+                anim.Completed += (_, __) =>
+                {
+                    if (_slideToken != token) return;
+                    root.BeginAnimation(FrameworkElement.MarginProperty, null);
+                    root.Margin = BaseRootMargin;
+                };
+                root.BeginAnimation(FrameworkElement.MarginProperty, anim);
             }
             catch (Exception ex)
             {
@@ -271,12 +265,8 @@ namespace TsuruLauncher.Views
                         Log($"[SkinSelfTest] 预览控件 = {Preview.GetType().Name}");
 
                         // 缩略图缓存对照：连做两次 Reload，第二次应该几乎全命中
-                        Vm.Reload();
-                        Vm.Reload();
-
-                        // 缩略图缓存对照：连做两次 Reload，第二次应该几乎全命中
-                        Vm.Reload();
-                        Vm.Reload();
+                        Vm?.Reload();
+                        Vm?.Reload();
                         TabOfficial.IsChecked = true;
                     }
                     else if (step == 1)

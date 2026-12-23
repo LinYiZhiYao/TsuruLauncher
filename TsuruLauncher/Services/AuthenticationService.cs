@@ -21,11 +21,19 @@ namespace TsuruLauncher.Services
         //   但微软 identity platform 那边是大小写敏感的，所以统一按官方写法来。）
         private const string Scope = "XboxLive.signin offline_access";
 
+        private static readonly HttpClient _sharedHttpClient = new(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(25)
+        };
+
         private readonly HttpClient _httpClient;
 
         public AuthenticationService()
         {
-            _httpClient = new HttpClient();
+            _httpClient = _sharedHttpClient;
         }
 
         /// <summary>

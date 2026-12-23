@@ -21,9 +21,11 @@ namespace TsuruLauncher.Services.Ecosystem
         private static string? _lastBaseUrl;
         private static readonly object _clientLock = new();
 
+        private const int MaxCacheEntries = 150;
+
         private static HttpClient GetHttpClient()
         {
-            string baseUrl;
+            string? baseUrl;
             try
             {
                 baseUrl = ConfigService.Instance?.Settings?.ModrinthApiBaseUrl;
@@ -33,30 +35,39 @@ namespace TsuruLauncher.Services.Ecosystem
                 baseUrl = null;
             }
             
-            if (string.IsNullOrEmpty(baseUrl))
+            if (string.IsNullOrWhiteSpace(baseUrl))
                 baseUrl = "https://api.modrinth.com/v2/";
-            if (!baseUrl.EndsWith("/")) baseUrl += "/";
+            if (!baseUrl.EndsWith("/", StringComparison.Ordinal)) baseUrl += "/";
 
             lock (_clientLock)
             {
-                if (_httpClient == null || _lastBaseUrl != baseUrl)
+                if (_httpClient == null || !string.Equals(_lastBaseUrl, baseUrl, StringComparison.OrdinalIgnoreCase))
                 {
-                    _httpClient?.Dispose();
-                    _httpClient = new HttpClient(new SocketsHttpHandler
+                    // 不调用旧客户端的 Dispose()，防止正在并发执行的请求抛出 ObjectDisposedException；
+                    // SocketsHttpHandler.PooledConnectionLifetime 会在过期后自然释放连接。
+                    if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedUri))
+                    {
+                        baseUrl = "https://api.modrinth.com/v2/";
+                        parsedUri = new Uri(baseUrl);
+                    }
+                    var nextClient = new HttpClient(new SocketsHttpHandler
                     {
                         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
                         MaxConnectionsPerServer = 10,
                         EnableMultipleHttp2Connections = true,
                         AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
-                    });
-                    _httpClient.BaseAddress = new Uri(baseUrl);
-                    _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/2.0");
-                    _httpClient.Timeout = TimeSpan.FromSeconds(30);
+                    })
+                    {
+                        BaseAddress = parsedUri,
+                        Timeout = TimeSpan.FromSeconds(30)
+                    };
+                    nextClient.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/2.0");
+                    _httpClient = nextClient;
                     _lastBaseUrl = baseUrl;
                     lock (_cacheLock) { _cache.Clear(); }
                 }
+                return _httpClient;
             }
-            return _httpClient;
         }
 
         private static T? GetFromCache<T>(string key) where T : class
@@ -74,6 +85,18 @@ namespace TsuruLauncher.Services.Ecosystem
         {
             lock (_cacheLock)
             {
+                if (_cache.Count >= MaxCacheEntries)
+                {
+                    var now = DateTime.Now;
+                    var expired = _cache.Where(kv => now - kv.Value.fetched >= _cacheDuration).Select(kv => kv.Key).ToList();
+                    foreach (var k in expired) _cache.Remove(k);
+
+                    if (_cache.Count >= MaxCacheEntries)
+                    {
+                        var oldest = _cache.OrderBy(kv => kv.Value.fetched).Take(MaxCacheEntries / 4).Select(kv => kv.Key).ToList();
+                        foreach (var k in oldest) _cache.Remove(k);
+                    }
+                }
                 _cache[key] = (DateTime.Now, data);
             }
         }
@@ -289,7 +312,7 @@ namespace TsuruLauncher.Services.Ecosystem
                     Summary = json["description"]?.ToString() ?? "",
                     Description = StripMarkdown(json["body"]?.ToString() ?? ""),
                     IconUrl = json["icon_url"]?.ToString() ?? "https://cdn.modrinth.com/assets/logo.png",
-                    Author = SafeNavigateString(json, new[] { "team", "members", "[0]", "user", "username" }),
+                    Author = SafeNavigateString(json, new[] { "team", "members", "[0]", "user", "username" }) ?? string.Empty,
                     Downloads = (long)(json["downloads"] ?? 0),
                     Followers = (int)(json["followers"] ?? 0),
                     DateCreated = ParseModrinthDate(publishedStr),
@@ -372,7 +395,7 @@ namespace TsuruLauncher.Services.Ecosystem
         {
             try
             {
-                JToken current = root;
+                JToken? current = root;
                 foreach (var key in path)
                 {
                     if (current == null) return null;

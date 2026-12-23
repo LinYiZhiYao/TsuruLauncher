@@ -84,10 +84,19 @@ namespace TsuruLauncher.Services
 
         public static event Action? ThemeChanged;
 
+        /// <summary>当前生效的外观模式（供镜面高光等实时光学层读取）。</summary>
+        public static ThemeMode CurrentMode { get; private set; } = ThemeMode.Dark;
+
+        /// <summary>当前是否为浅色外观。</summary>
+        public static bool IsLightTheme => CurrentMode == ThemeMode.Light;
+
+        /// <summary>当前生效的液态玻璃通透度（0.0 = 磨砂凝实，0.5 = 默认，1.0 = 极致晶透）。</summary>
+        public static double CurrentGlassTransparency { get; private set; } = 0.5;
+
         #region Public API
 
-        /// <summary>Applies mode + accent. <paramref name="accent"/> is a preset key, "#rrggbb" or "system".</summary>
-        public static void Apply(string? mode, string? accent)
+        /// <summary>Applies mode + accent + optional glass transparency.</summary>
+        public static void Apply(string? mode, string? accent, double? glassTransparency = null)
         {
             var app = Application.Current;
             if (app == null) return;
@@ -96,9 +105,15 @@ namespace TsuruLauncher.Services
             {
                 var themeMode = ParseMode(mode);
                 var accentHex = ResolveAccent(accent);
+                double transparency = Math.Clamp(
+                    glassTransparency ?? ConfigService.Instance.Settings.GlassTransparency,
+                    0.0, 1.0);
+
+                CurrentMode = themeMode;
+                CurrentGlassTransparency = transparency;
 
                 var dict = new ResourceDictionary();
-                Paint(dict, themeMode, accentHex);
+                Paint(dict, themeMode, accentHex, transparency);
 
                 var dicts = app.Resources.MergedDictionaries;
                 if (_override != null) { try { dicts.Remove(_override); } catch { } }
@@ -106,7 +121,7 @@ namespace TsuruLauncher.Services
                 _override = dict;
 
                 var check = (app.TryFindResource("AccentBrush") as SolidColorBrush)?.Color.ToString();
-                Utilities.Logger.LogInfo($"[Theme] mode={themeMode} accent={accentHex} -> {check}");
+                Utilities.Logger.LogInfo($"[Theme] mode={themeMode} accent={accentHex} glass={transparency:0.00} -> {check}");
 
                 ThemeChanged?.Invoke();
             }
@@ -178,9 +193,19 @@ namespace TsuruLauncher.Services
 
         #region Painting
 
-        private static void Paint(ResourceDictionary d, ThemeMode mode, string accentHex)
+        private static byte ScaleAlpha(byte baseAlpha, double factor, byte minAlpha = 0x58, byte maxAlpha = 0xFA)
+        {
+            int scaled = (int)Math.Round(baseAlpha * factor);
+            return (byte)Math.Clamp(scaled, minAlpha, maxAlpha);
+        }
+
+        private static void Paint(ResourceDictionary d, ThemeMode mode, string accentHex, double glassTransparency)
         {
             var b = PaletteFor(mode);
+            // 0.0 (磨砂凝实) -> 1.14x 不透明度; 0.5 (默认) -> 1.00x; 1.0 (极致晶透) -> 0.68x
+            double alphaFactor = glassTransparency <= 0.5
+                ? 1.14 - (glassTransparency / 0.5) * 0.14
+                : 1.00 - ((glassTransparency - 0.5) / 0.5) * 0.32;
 
             var bg = ToColor(b.Bg);
             var card = ToColor(b.Card);
@@ -244,15 +269,33 @@ namespace TsuruLauncher.Services
             Brush(d, "BackgroundBrush", bg);
             Brush(d, "CardBrush", card);
             Brush(d, "PopoverBrush", popover);
-            Brush(d, "TopBarBrush", bg, 0xCC);
             Brush(d, "TileBrush", card, 0x99);
 
-            // 5-step surface ramp
-            Brush(d, "Surface1Brush", b.S1);
-            Brush(d, "Surface2Brush", b.S2);
-            Brush(d, "Surface3Brush", b.S3);
-            Brush(d, "Surface4Brush", b.S4);
-            Brush(d, "Surface5Brush", b.S5);
+            // 5-step surface ramp（全部采用中性冷白 / 深海灰玻璃阶梯，无色偏，跟随通透度微调）
+            if (mode == ThemeMode.Light)
+            {
+                Brush(d, "Surface1Brush", Color.FromArgb(0xFF, 0xF1, 0xF4, 0xF8));
+                Brush(d, "Surface2Brush", Color.FromArgb(ScaleAlpha(0xEB, alphaFactor, 0xA4), 0xFF, 0xFF, 0xFF));
+                Brush(d, "Surface3Brush", Color.FromArgb(ScaleAlpha(0xE0, alphaFactor, 0x9A), 0xFA, 0xFC, 0xFF));
+                Brush(d, "Surface4Brush", Color.FromArgb(ScaleAlpha(0xCC, alphaFactor, 0x8C), 0xE6, 0xEC, 0xF3));
+                Brush(d, "Surface5Brush", Color.FromArgb(ScaleAlpha(0xDC, alphaFactor, 0x98), 0xDC, 0xE3, 0xEC));
+            }
+            else if (mode == ThemeMode.Oled)
+            {
+                Brush(d, "Surface1Brush", ToColor(b.S1));
+                Brush(d, "Surface2Brush", Color.FromArgb(ScaleAlpha(0xCC, alphaFactor, 0x7A), 0x0E, 0x11, 0x16));
+                Brush(d, "Surface3Brush", Color.FromArgb(ScaleAlpha(0xD2, alphaFactor, 0x82), 0x15, 0x19, 0x21));
+                Brush(d, "Surface4Brush", Color.FromArgb(ScaleAlpha(0xD6, alphaFactor, 0x86), 0x1D, 0x23, 0x2E));
+                Brush(d, "Surface5Brush", Color.FromArgb(ScaleAlpha(0xDE, alphaFactor, 0x8E), 0x26, 0x2E, 0x3B));
+            }
+            else
+            {
+                Brush(d, "Surface1Brush", ToColor(b.S1));
+                Brush(d, "Surface2Brush", Color.FromArgb(ScaleAlpha(0xCC, alphaFactor, 0x7A), 0x17, 0x1C, 0x24));
+                Brush(d, "Surface3Brush", Color.FromArgb(ScaleAlpha(0xD2, alphaFactor, 0x82), 0x1E, 0x24, 0x2F));
+                Brush(d, "Surface4Brush", Color.FromArgb(ScaleAlpha(0xD6, alphaFactor, 0x86), 0x26, 0x2E, 0x3C));
+                Brush(d, "Surface5Brush", Color.FromArgb(ScaleAlpha(0xDE, alphaFactor, 0x8E), 0x30, 0x3A, 0x4A));
+            }
 
             // text
             Brush(d, "TextPrimaryBrush", textPrimary);
@@ -260,28 +303,173 @@ namespace TsuruLauncher.Services
             Brush(d, "TextTertiaryBrush", ToColor(b.T3));
             Brush(d, "TextDimBrush", ToColor(b.T4));
 
-            // glass hierarchy — light mode uses solid surfaces, dark keeps a
-            // little translucency so the user background image shows through
+            // ── iOS 26 Liquid Glass × Axolotl 无缝一体化外框材质体系（全部冻结）──
             if (mode == ThemeMode.Light)
             {
-                Brush(d, "GlassLightBrush", b.S2);
-                Brush(d, "GlassMediumBrush", b.S3);
-                Brush(d, "GlassStrongBrush", b.S4);
-                Brush(d, "GlassHeavyBrush", b.S5);
+                // 统一无缝外框（顶栏 + 左导航 + 右信息栏共用，纯洁冰白通透玻璃）
+                LinearGradient(d, "GlassShellBrush",
+                    (Color.FromArgb(ScaleAlpha(0xE8, alphaFactor, 0x9C), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xDC, alphaFactor, 0x90), 0xF8, 0xFA, 0xFD), 1.0));
+                LinearGradient(d, "TopBarBrush",
+                    (Color.FromArgb(ScaleAlpha(0xE8, alphaFactor, 0x9C), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xDC, alphaFactor, 0x90), 0xF8, 0xFA, 0xFD), 1.0));
+                // 内嵌中央画布（比外框微沉一档，像美西螈的雾灰白内槽，让内部白玻璃卡片自然浮起）
+                LinearGradient(d, "SurfaceContentBrush",
+                    (Color.FromArgb(ScaleAlpha(0xCA, alphaFactor, 0x7A), 0xEE, 0xF2, 0xF7), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xC0, alphaFactor, 0x70), 0xE8, 0xED, 0xF4), 1.0));
+                LinearGradient(d, "GlassLightBrush",
+                    (Color.FromArgb(ScaleAlpha(0xDE, alphaFactor, 0x92), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xCE, alphaFactor, 0x84), 0xF8, 0xFA, 0xFD), 1.0));
+                LinearGradient(d, "GlassMediumBrush",
+                    (Color.FromArgb(ScaleAlpha(0xE6, alphaFactor, 0x9A), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xD6, alphaFactor, 0x8C), 0xF5, 0xF8, 0xFC), 1.0));
+                LinearGradient(d, "GlassStrongBrush",
+                    (Color.FromArgb(ScaleAlpha(0xF0, alphaFactor, 0xA8), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xE2, alphaFactor, 0x9A), 0xF4, 0xF7, 0xFB), 1.0));
+                LinearGradient(d, "GlassHeavyBrush",
+                    (Color.FromArgb(ScaleAlpha(0xF8, alphaFactor, 0xBA), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xEE, alphaFactor, 0xAC), 0xF0, 0xF4, 0xFA), 1.0));
+                LinearGradient(d, "SurfaceFloatingBrush",
+                    (Color.FromArgb(ScaleAlpha(0xEC, alphaFactor, 0xA6), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xDE, alphaFactor, 0x98), 0xF7, 0xFA, 0xFE), 1.0));
+                LinearGradient(d, "SurfaceDropdownBrush",
+                    (Color.FromArgb(0xF8, 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(0xF0, 0xF4, 0xF7, 0xFC), 1.0));
+
+                // 45° 镜面折射高光边（中性冷白玻璃高光，清晰柔和不突兀）
+                LinearGradient45(d, "GlassBorderBrush",
+                    (Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(0x40, 0x94, 0xA3, 0xB8), 0.44),
+                    (Color.FromArgb(0x2C, 0x84, 0x94, 0xA8), 0.76),
+                    (Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF), 1.0));
+                LinearGradient45(d, "GlassBorderHoverBrush",
+                    (Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF), 0.0),
+                    (ApplyAlpha(accentMain, 0x5E), 0.45),
+                    (Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF), 1.0));
+
+                // 顶部折射镜面反光带
+                LinearGradient(d, "LiquidTopSheenBrush",
+                    (Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF), 0.5),
+                    (Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
+
+                // 液态悬浮岛底色
+                LinearGradient(d, "LiquidPillBrush",
+                    (Color.FromArgb(ScaleAlpha(0xEA, alphaFactor, 0xA2), 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(ScaleAlpha(0xD6, alphaFactor, 0x90), 0xF2, 0xF5, 0xFA), 1.0));
+
+                // 窗口柔和大气层光晕（极淡强调色折射）
+                LinearGradient45(d, "LiquidAmbientBrush",
+                    (ApplyAlpha(accentLight, 0x18), 0.0),
+                    (Color.FromArgb(0x08, 0x94, 0xB8, 0xE8), 0.55),
+                    (ApplyAlpha(accentMain, 0x12), 1.0));
+
+                // 美西螈风格预加载启动页画刷（浅色版：柔润珠光白 + 强调色微晕）
+                LinearGradient45(d, "SplashBackgroundBrush",
+                    (Mix(Color.FromRgb(0xF6, 0xF8, 0xFB), accentLight, 0.14), 0.0),
+                    (Color.FromRgb(0xEE, 0xF2, 0xF7), 0.52),
+                    (Mix(Color.FromRgb(0xE8, 0xEE, 0xF5), accentMain, 0.10), 1.0));
+                Brush(d, "SplashWatermarkBrush", Mix(Color.FromRgb(0x7C, 0x8A, 0x9E), accentMain, 0.25), 0x16);
+                Brush(d, "SplashTrackBrush", Color.FromArgb(0x24, 0x1E, 0x29, 0x3B));
+                RadialGlow(d, "SplashGlowBrush", ApplyAlpha(accentMain, 0x30), ApplyAlpha(accentMain, 0x00));
+
+                Brush(d, "SurfaceInputBrush", Color.FromArgb(ScaleAlpha(0xD8, alphaFactor, 0x9A), 0xEA, 0xEF, 0xF5));
+                Brush(d, "SliderThumbBrush", Color.FromRgb(0xFF, 0xFF, 0xFF));
+                Brush(d, "SliderThumbBorderBrush", Color.FromArgb(0x45, 0x64, 0x74, 0x8B));
             }
             else
             {
-                Brush(d, "GlassLightBrush", card, 0xD0);
-                Brush(d, "GlassMediumBrush", card, 0xE6);
-                Brush(d, "GlassStrongBrush", popover, 0xF0);
-                Brush(d, "GlassHeavyBrush", popover, 0xF5);
+                bool oled = mode == ThemeMode.Oled;
+                byte aTop = ScaleAlpha(oled ? (byte)0xD2 : (byte)0xCC, alphaFactor, 0x7E);
+                byte aBot = ScaleAlpha(oled ? (byte)0xC2 : (byte)0xBA, alphaFactor, 0x70);
+
+                // 统一无缝外框（比中央画布略微提亮一档，形成优雅的深色内嵌景深）
+                LinearGradient(d, "GlassShellBrush",
+                    (ApplyAlpha(Mix(card, Colors.White, oled ? 0.03 : 0.045), ScaleAlpha(oled ? (byte)0xDC : (byte)0xD6, alphaFactor, 0x86)), 0.0),
+                    (ApplyAlpha(card, ScaleAlpha(oled ? (byte)0xD0 : (byte)0xC8, alphaFactor, 0x7A)), 1.0));
+                LinearGradient(d, "TopBarBrush",
+                    (ApplyAlpha(Mix(card, Colors.White, oled ? 0.03 : 0.045), ScaleAlpha(oled ? (byte)0xDC : (byte)0xD6, alphaFactor, 0x86)), 0.0),
+                    (ApplyAlpha(card, ScaleAlpha(oled ? (byte)0xD0 : (byte)0xC8, alphaFactor, 0x7A)), 1.0));
+                // 中央内嵌画布（略深邃半透明，托起内部卡片层次）
+                LinearGradient(d, "SurfaceContentBrush",
+                    (ApplyAlpha(bg, ScaleAlpha(oled ? (byte)0xD6 : (byte)0xCA, alphaFactor, 0x74)), 0.0),
+                    (ApplyAlpha(bg, ScaleAlpha(oled ? (byte)0xCC : (byte)0xBE, alphaFactor, 0x6A)), 1.0));
+                LinearGradient(d, "GlassLightBrush",
+                    (ApplyAlpha(Mix(card, Colors.White, 0.05), (byte)Math.Max(0x64, aTop - 10)), 0.0),
+                    (ApplyAlpha(card, (byte)Math.Max(0x5A, aBot - 10)), 1.0));
+                LinearGradient(d, "GlassMediumBrush",
+                    (ApplyAlpha(Mix(card, Colors.White, 0.07), aTop), 0.0),
+                    (ApplyAlpha(card, aBot), 1.0));
+                LinearGradient(d, "GlassStrongBrush",
+                    (ApplyAlpha(Mix(popover, Colors.White, 0.09), ScaleAlpha(0xE0, alphaFactor, 0x8E)), 0.0),
+                    (ApplyAlpha(popover, ScaleAlpha(0xD2, alphaFactor, 0x82)), 1.0));
+                LinearGradient(d, "GlassHeavyBrush",
+                    (ApplyAlpha(Mix(popover, Colors.White, 0.13), ScaleAlpha(0xEC, alphaFactor, 0x9C)), 0.0),
+                    (ApplyAlpha(popover, ScaleAlpha(0xE0, alphaFactor, 0x90)), 1.0));
+                LinearGradient(d, "SurfaceFloatingBrush",
+                    (ApplyAlpha(Mix(card, Colors.White, 0.09), ScaleAlpha(0xDE, alphaFactor, 0x92)), 0.0),
+                    (ApplyAlpha(card, ScaleAlpha(0xCE, alphaFactor, 0x84)), 1.0));
+                LinearGradient(d, "SurfaceDropdownBrush",
+                    (ApplyAlpha(Mix(popover, Colors.White, 0.07), 0xF4), 0.0),
+                    (ApplyAlpha(popover, 0xEE), 1.0));
+
+                // 深色 / OLED 冰晶白 45° 镜面折射高光边
+                LinearGradient45(d, "GlassBorderBrush",
+                    (Color.FromArgb(oled ? (byte)0x42 : (byte)0x52, 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(oled ? (byte)0x14 : (byte)0x1C, 0xFF, 0xFF, 0xFF), 0.42),
+                    (Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF), 0.78),
+                    (Color.FromArgb(oled ? (byte)0x24 : (byte)0x2E, 0xFF, 0xFF, 0xFF), 1.0));
+                LinearGradient45(d, "GlassBorderHoverBrush",
+                    (Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF), 0.0),
+                    (ApplyAlpha(accentLight, 0x6A), 0.46),
+                    (Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF), 1.0));
+
+                LinearGradient(d, "LiquidTopSheenBrush",
+                    (Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(0x09, 0xFF, 0xFF, 0xFF), 0.5),
+                    (Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
+
+                LinearGradient(d, "LiquidPillBrush",
+                    (ApplyAlpha(Mix(popover, Colors.White, 0.09), ScaleAlpha(0xDC, alphaFactor, 0x90)), 0.0),
+                    (ApplyAlpha(card, ScaleAlpha(0xCC, alphaFactor, 0x82)), 1.0));
+
+                LinearGradient45(d, "LiquidAmbientBrush",
+                    (ApplyAlpha(accentMain, 0x14), 0.0),
+                    (Color.FromArgb(0x0A, 0x38, 0xBD, 0xF8), 0.55),
+                    (ApplyAlpha(accentDim, 0x10), 1.0));
+
+                // 美西螈风格预加载启动页画刷（深色 / OLED：沉浸暗色调融合强调色氛围光）
+                var splashBase = oled ? Color.FromRgb(0x07, 0x09, 0x0C) : Color.FromRgb(0x10, 0x15, 0x1C);
+                LinearGradient45(d, "SplashBackgroundBrush",
+                    (Mix(splashBase, accentDim, oled ? 0.14 : 0.22), 0.0),
+                    (Mix(splashBase, accentMain, oled ? 0.06 : 0.10), 0.52),
+                    (Mix(splashBase, Colors.Black, 0.24), 1.0));
+                Brush(d, "SplashWatermarkBrush", Mix(Colors.White, accentLight, 0.35), 0x14);
+                Brush(d, "SplashTrackBrush", Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF));
+                RadialGlow(d, "SplashGlowBrush", ApplyAlpha(accentMain, 0x3C), ApplyAlpha(accentMain, 0x00));
+
+                Brush(d, "SurfaceInputBrush", Color.FromArgb(0x24, 0xE8, 0xED, 0xF2));
+                Brush(d, "SliderThumbBrush", Color.FromRgb(0xF4, 0xF7, 0xFA));
+                Brush(d, "SliderThumbBorderBrush", Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF));
             }
-            Brush(d, "GlassBorderBrush", accentMain, b.BorderAlpha);
-            Brush(d, "GlassBorderHoverBrush", accentMain, b.BorderHoverAlpha);
-            Brush(d, "SurfaceContentBrush", bg, 0xF0);
-            Brush(d, "SurfaceFloatingBrush", card, 0xF0);
-            Brush(d, "SurfaceInputBrush", textPrimary, 0x14);
-            Brush(d, "SurfaceDropdownBrush", popover, 0xFA);
+
+            // 品牌强调色液态玻璃渐变（主按钮 / 激活态胶囊）
+            LinearGradient(d, "LiquidAccentBrush",
+                (Mix(accentMain, Colors.White, mode == ThemeMode.Light ? 0.16 : 0.20), 0.0),
+                (accentMain, 0.48),
+                (accentDim, 1.0));
+            LinearGradient(d, "LiquidAccentHoverBrush",
+                (Mix(accentHover, Colors.White, mode == ThemeMode.Light ? 0.18 : 0.24), 0.0),
+                (accentHover, 0.55),
+                (accentMain, 1.0));
+            LinearGradient(d, "LiquidNavPillBrush",
+                (ApplyAlpha(Mix(accentMain, Colors.White, 0.22), mode == ThemeMode.Light ? (byte)0x38 : (byte)0x42), 0.0),
+                (ApplyAlpha(accentMain, mode == ThemeMode.Light ? (byte)0x20 : (byte)0x28), 1.0));
+            LinearGradient45(d, "LiquidPillBorderBrush",
+                (ApplyAlpha(Colors.White, mode == ThemeMode.Light ? (byte)0xF4 : (byte)0x68), 0.0),
+                (ApplyAlpha(accentMain, 0x58), 0.5),
+                (ApplyAlpha(Colors.White, mode == ThemeMode.Light ? (byte)0xB0 : (byte)0x34), 1.0));
+            Brush(d, "GlassBorderSolidBrush", mode == ThemeMode.Light ? Color.FromArgb(0x32, 0x64, 0x74, 0x8B) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
 
             // semantic（浅色模式下加深，否则亮色语义色当文字用对比度不足）
             bool lightMode = mode == ThemeMode.Light;
@@ -325,10 +513,47 @@ namespace TsuruLauncher.Services
         #region Colour helpers
 
         private static void Brush(ResourceDictionary d, string key, string hex, byte? alpha = null)
-            => d[key] = new SolidColorBrush(ApplyAlpha(ToColor(hex), alpha));
+        {
+            var b = new SolidColorBrush(ApplyAlpha(ToColor(hex), alpha));
+            b.Freeze();
+            d[key] = b;
+        }
+
+        private static void RadialGlow(ResourceDictionary d, string key, Color inner, Color outer)
+        {
+            var b = new RadialGradientBrush(inner, outer)
+            {
+                GradientOrigin = new Point(0.5, 0.5),
+                Center = new Point(0.5, 0.5),
+                RadiusX = 0.5,
+                RadiusY = 0.5
+            };
+            b.Freeze();
+            d[key] = b;
+        }
 
         private static void Brush(ResourceDictionary d, string key, Color color, byte? alpha = null)
-            => d[key] = new SolidColorBrush(ApplyAlpha(color, alpha));
+        {
+            var b = new SolidColorBrush(ApplyAlpha(color, alpha));
+            b.Freeze();
+            d[key] = b;
+        }
+
+        private static void LinearGradient(ResourceDictionary d, string key, params (Color color, double offset)[] stops)
+        {
+            var lg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            foreach (var (c, o) in stops) lg.GradientStops.Add(new GradientStop(c, o));
+            lg.Freeze();
+            d[key] = lg;
+        }
+
+        private static void LinearGradient45(ResourceDictionary d, string key, params (Color color, double offset)[] stops)
+        {
+            var lg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            foreach (var (c, o) in stops) lg.GradientStops.Add(new GradientStop(c, o));
+            lg.Freeze();
+            d[key] = lg;
+        }
 
         private static Color ApplyAlpha(Color c, byte? alpha)
             => alpha.HasValue ? Color.FromArgb(alpha.Value, c.R, c.G, c.B) : c;
@@ -349,6 +574,8 @@ namespace TsuruLauncher.Services
         {
             hex = hex.Trim();
             if (!hex.StartsWith("#")) hex = "#" + hex;
+            // 同时支持 #RRGGBB (7) 与 #AARRGGBB (9)，绝不截断 8 位 ARGB 导致色偏
+            if (hex.Length == 9) return hex;
             return hex.Length >= 7 ? hex.Substring(0, 7) : hex;
         }
 

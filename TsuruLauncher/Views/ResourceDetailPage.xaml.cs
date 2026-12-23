@@ -40,8 +40,15 @@ namespace TsuruLauncher.Views
         public ResourceDetailPage(ModProject project, string? gameVersion = null)
         {
             InitializeComponent();
-            _viewModel = DataContext as ResourceDetailViewModel;
-            if (_viewModel == null) return;
+            if (DataContext is ResourceDetailViewModel existingVm)
+            {
+                _viewModel = existingVm;
+            }
+            else
+            {
+                _viewModel = new ResourceDetailViewModel();
+                DataContext = _viewModel;
+            }
 
             Loaded += async (s, e) =>
             {
@@ -476,7 +483,7 @@ namespace TsuruLauncher.Views
                 if (sender is FrameworkElement fe && fe.Tag is Models.Ecosystem.ModFile file &&
                     DataContext is ViewModels.ResourceDetailViewModel vm)
                 {
-                    vm.Resource.SelectedVersion = file;
+                    if (vm.Resource != null) vm.Resource.SelectedVersion = file;
                     vm.SelectedVersionItem = file;
                     if (vm.StartDownloadCommand.CanExecute(null))
                         vm.StartDownloadCommand.Execute(null);

@@ -109,17 +109,23 @@
             </Setter>
         </Style>
 
-        <!-- 皮肤卡片 -->
+        <!-- 皮肤卡片：iOS 26 液态玻璃 + 镜面追光 + 弹簧按压 -->
         <Style x:Key="SkinCard" TargetType="Border">
             <Setter Property="Width" Value="118"/>
             <Setter Property="Height" Value="150"/>
             <Setter Property="Margin" Value="0,0,12,12"/>
-            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="CornerRadius" Value="16"/>
             <Setter Property="Padding" Value="10"/>
-            <Setter Property="Background" Value="{DynamicResource Surface3Brush}"/>
+            <Setter Property="Background" Value="{DynamicResource GlassLightBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="motion:LiquidGlassAssist.EnableSpecular" Value="True"/>
+            <Setter Property="motion:LiquidGlassAssist.SpecularIntensity" Value="0.72"/>
+            <Setter Property="motion:LiquidGlassAssist.SpecularRadius" Value="120"/>
+            <Setter Property="motion:MotionAssist.PressScale" Value="0.96"/>
+            <Setter Property="motion:MotionAssist.PressScaleMs" Value="120"/>
+            <Setter Property="motion:MotionAssist.PressScaleEase" Value="LiquidSpringSnappy"/>
         </Style>
     </Page.Resources>
 
@@ -141,62 +147,30 @@
             <TextBlock Grid.Column="0" Text="皮肤选择器" FontSize="19" FontWeight="SemiBold"
                        VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
 
-            <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="18,0,0,0"
-                  ctl:SegmentedIndicator.Host="True"
-                  ctl:SegmentedIndicator.Indicator="{Binding ElementName=SkinTabIndicator}">
-                <Canvas IsHitTestVisible="False">
-                    <Border x:Name="SkinTabIndicator" CornerRadius="15" Opacity="0"
-                            Background="{DynamicResource AccentBrush}"/>
-                </Canvas>
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="TabSaved" Content="已保存皮肤" GroupName="SkinTab" IsChecked="True"
-                                 Checked="SkinTab_Checked" Style="{StaticResource SkinTabStyle}"/>
-                    <RadioButton x:Name="TabOfficial" Content="官方皮肤" GroupName="SkinTab"
-                                 Checked="SkinTab_Checked" Style="{StaticResource SkinTabStyle}"/>
-                </StackPanel>
-            </Grid>
+            <Border Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="18,0,0,0"
+                    Style="{StaticResource iOS26.Segmented}">
+                <Grid x:Name="SkinTabGroup"
+                      ctl:SegmentedIndicator.Host="True"
+                      ctl:SegmentedIndicator.Indicator="{Binding ElementName=SkinTabIndicator}">
+                    <Canvas IsHitTestVisible="False">
+                        <Border x:Name="SkinTabIndicator" CornerRadius="16" Opacity="0"
+                                Background="{DynamicResource LiquidAccentBrush}"/>
+                    </Canvas>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="TabSaved" Content="已保存皮肤" GroupName="SkinTab" IsChecked="True"
+                                     Checked="SkinTab_Checked" Style="{StaticResource iOS26.SegmentItem}"/>
+                        <RadioButton x:Name="TabOfficial" Content="官方皮肤" GroupName="SkinTab"
+                                     Checked="SkinTab_Checked" Style="{StaticResource iOS26.SegmentItem}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
 
             <Button Grid.Column="1" x:Name="CreateSkinBtn" HorizontalAlignment="Right" VerticalAlignment="Center"
-                    Height="32" Padding="14,0" Cursor="Hand"
-                    Background="{DynamicResource AccentBrush}"
-                    Foreground="{DynamicResource AccentForegroundBrush}"
-                    BorderThickness="0" Click="CreateSkin_Click">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="Bd" CornerRadius="16" Background="{TemplateBinding Background}"/>
-
-                            <!-- 悬停高亮：叠加层动画（改 Background 是硬切） -->
-                            <Border x:Name="HoverBd" CornerRadius="16"
-                                    Background="{DynamicResource AccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
-
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              Margin="{TemplateBinding Padding}"/>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity"
-                                                             To="1" Duration="0:0:0.14" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity"
-                                                             To="0" Duration="0:0:0.12" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Button.Template>
+                    Height="34" Padding="16,0"
+                    Style="{StaticResource iOS26.CapsuleButtonBrand}"
+                    Click="CreateSkin_Click">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="+" FontSize="14" VerticalAlignment="Center"/>
+                    <TextBlock Text="+" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
                     <TextBlock Text="创建皮肤" FontSize="12.5" Margin="6,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>

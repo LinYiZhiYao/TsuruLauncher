@@ -29,24 +29,31 @@ namespace TsuruLauncher.Services.Network
 
     public class DownloadService
     {
+        private static readonly HttpClient _sharedHttpClient = CreateSharedHttpClient();
         private readonly HttpClient _httpClient;
         private readonly SemaphoreSlim _semaphore;
 
-        public DownloadService(int maxConcurrency = 64)
+        private static HttpClient CreateSharedHttpClient()
         {
-            // SocketsHttpHandler is better for connection pooling in .NET Core/5+
             var handler = new SocketsHttpHandler
             {
-                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-                MaxConnectionsPerServer = maxConcurrency,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(3),
+                MaxConnectionsPerServer = 128,
                 ConnectTimeout = TimeSpan.FromSeconds(30),
                 AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
             };
-            _httpClient = new HttpClient(handler);
-            _httpClient.Timeout = TimeSpan.FromMinutes(5);
-            _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/1.0");
-            
-            _semaphore = new SemaphoreSlim(maxConcurrency);
+            var client = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromMinutes(5)
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/2.x");
+            return client;
+        }
+
+        public DownloadService(int maxConcurrency = 64)
+        {
+            _httpClient = _sharedHttpClient;
+            _semaphore = new SemaphoreSlim(Math.Max(1, maxConcurrency));
         }
 
         public async Task<string> DownloadStringAsync(string url)
@@ -92,6 +99,10 @@ namespace TsuruLauncher.Services.Network
                     
                     return; // Success
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception)
                 {
                     if (i == maxRetries - 1) throw; // Rethrow on last attempt
@@ -111,7 +122,7 @@ namespace TsuruLauncher.Services.Network
                 startOffset = new FileInfo(partialPath).Length;
             }
 
-            var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
             if (startOffset > 0)
             {
                 request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(startOffset, null);
@@ -152,34 +163,40 @@ namespace TsuruLauncher.Services.Network
             using var contentStream = await response.Content.ReadAsStreamAsync(ct);
             using var fileStream = new FileStream(path, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 65536, true);
             
-            var buffer = new byte[65536];
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(65536);
             int bytesRead;
             long totalSavedInThisSession = 0;
-            
-            while (true)
+            try
             {
-                // Aggressive timeout for reading to prevent hanging at 99%
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(TimeSpan.FromSeconds(30)); 
-
-                try
+                while (true)
                 {
-                    bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length, cts.Token);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    throw new TimeoutException("读取数据流超时（30秒内无数据）");
-                }
+                    // 复用同一个 Linked CTS 并重设 30s 读超时，避免每个 64KB 块分配一次 CTS 与内核定时器
+                    cts.CancelAfter(TimeSpan.FromSeconds(30));
 
-                if (bytesRead <= 0) break;
+                    try
+                    {
+                        bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length, cts.Token);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        throw new TimeoutException("读取数据流超时（30秒内无数据）");
+                    }
 
-                await fileStream.WriteAsync(buffer, 0, bytesRead, ct);
-                totalSavedInThisSession += bytesRead;
-                progress?.Report(bytesRead);
+                    if (bytesRead <= 0) break;
+
+                    await fileStream.WriteAsync(buffer, 0, bytesRead, ct);
+                    totalSavedInThisSession += bytesRead;
+                    progress?.Report(bytesRead);
+                }
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
             }
 
-            // Final safety check if we have Content-Length
-            if (expectedLength.HasValue && totalSavedInThisSession < expectedLength.Value && !append)
+            // Final safety check if we have Content-Length (applies to both 200 full body and 206 partial range)
+            if (expectedLength.HasValue && totalSavedInThisSession < expectedLength.Value)
             {
                 throw new IOException($"下载不完整: 预期 {expectedLength.Value} 字节, 实际收到 {totalSavedInThisSession} 字节");
             }

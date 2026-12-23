@@ -96,7 +96,7 @@
                                               seg:SegmentedIndicator.Indicator="{Binding ElementName=ThemeModePill}">
                                             <Canvas IsHitTestVisible="False">
                                                 <Border x:Name="ThemeModePill" CornerRadius="16" Opacity="0"
-                                                        Background="{DynamicResource AccentBrush}"/>
+                                                        Background="{DynamicResource LiquidAccentBrush}"/>
                                             </Canvas>
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="ModeLightRadio" Content="浅色" GroupName="ThemeMode"
@@ -233,8 +233,9 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                     </Grid>
-                                    <Button Content="应用" Margin="8,0,0,0" Padding="14,4" FontSize="12"
-                                            Cursor="Hand" Click="ApplyCustomAccent_Click"/>
+                                    <Button Content="应用" Margin="8,0,0,0" Height="32" Padding="16,0" FontSize="12"
+                                            Style="{StaticResource iOS26.CapsuleButtonBrand}"
+                                            Click="ApplyCustomAccent_Click"/>
                                     <CheckBox x:Name="SystemAccentCheck" Content="跟随系统强调色"
                                               Margin="18,0,0,0" VerticalAlignment="Center" FontSize="12"
                                               Foreground="{DynamicResource TextSecondaryBrush}"
@@ -282,12 +283,12 @@
                                     <TextBlock Text="{DynamicResource Settings_Opacity}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                     <TextBlock Text="{Binding ElementName=OpacitySlider, Path=Value, StringFormat={}{0:P0}}" Style="{StaticResource iOS26.SettingsItem.Value}"/>
                                 </Grid>
-                                <Slider Grid.Row="1" x:Name="OpacitySlider" Minimum="0" Maximum="1" Value="{Binding BackgroundOpacity, Mode=TwoWay}" LargeChange="0.1" SmallChange="0.01" Style="{StaticResource iOS26.GlassSlider}"/>
+                                <Slider Grid.Row="1" x:Name="OpacitySlider" Minimum="0" Maximum="1" Value="{Binding BackgroundOpacity, Mode=TwoWay}" LargeChange="0.1" SmallChange="0.01" ValueChanged="OpacitySlider_ValueChanged" Style="{StaticResource iOS26.GlassSlider}"/>
                             </Grid>
                         </Border>
 
                         <!-- Blur Slider -->
-                        <Border Style="{StaticResource iOS26.SettingsItem}" BorderThickness="0">
+                        <Border Style="{StaticResource iOS26.SettingsItem}">
                              <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
@@ -297,7 +298,51 @@
                                     <TextBlock Text="{DynamicResource Settings_Blur}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                     <TextBlock Text="{Binding ElementName=BlurSlider, Path=Value, StringFormat={}{0:F0}}" Style="{StaticResource iOS26.SettingsItem.Value}"/>
                                 </Grid>
-                                <Slider Grid.Row="1" x:Name="BlurSlider" Minimum="0" Maximum="50" Value="{Binding BlurEffectRadius, Mode=TwoWay}" Style="{StaticResource iOS26.GlassSlider}"/>
+                                <Slider Grid.Row="1" x:Name="BlurSlider" Minimum="0" Maximum="50" Value="{Binding BlurEffectRadius, Mode=TwoWay}" ValueChanged="BlurSlider_ValueChanged" Style="{StaticResource iOS26.GlassSlider}"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- iOS 26 Liquid Glass Transparency Slider -->
+                        <Border Style="{StaticResource iOS26.SettingsItem}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid Grid.Row="0" Margin="0,0,0,4">
+                                    <TextBlock Text="液态玻璃通透度" Style="{StaticResource iOS26.SettingsItem.Title}"/>
+                                    <TextBlock x:Name="GlassTransparencyValueText"
+                                               Text="{Binding ElementName=GlassTransparencySlider, Path=Value, StringFormat={}{0:P0}}"
+                                               Style="{StaticResource iOS26.SettingsItem.Value}"/>
+                                </Grid>
+                                <TextBlock Grid.Row="1" Text="调高更晶透以展示柔焦壁纸，调低更磨砂凝实以强化文字对比"
+                                           FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,0,0,8"/>
+                                <Slider Grid.Row="2" x:Name="GlassTransparencySlider"
+                                        Minimum="0" Maximum="1" Value="0.5"
+                                        LargeChange="0.1" SmallChange="0.05"
+                                        ValueChanged="GlassTransparencySlider_ValueChanged"
+                                        Style="{StaticResource iOS26.GlassSlider}"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Specular Cursor Tracking Toggle -->
+                        <Border Style="{StaticResource iOS26.SettingsItem}" BorderThickness="0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="光标镜面追光" Style="{StaticResource iOS26.SettingsItem.Title}"/>
+                                    <TextBlock Text="卡片与导航栏随光标渲染液态高光折射；低配机或偏好极简可一键关闭"
+                                               FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}"
+                                               TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <ui:ToggleSwitch Grid.Column="1" x:Name="SpecularHighlightToggle"
+                                                 VerticalAlignment="Center"
+                                                 Checked="SpecularHighlight_Changed"
+                                                 Unchecked="SpecularHighlight_Changed"/>
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -587,7 +632,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                 <TextBlock Grid.Column="0" Text="{DynamicResource Settings_AutoDetect}" Style="{StaticResource iOS26.SettingsItem.Title}" Foreground="{StaticResource iOS26.Accent}" VerticalAlignment="Center"/>
+                                 <TextBlock Grid.Column="0" Text="{DynamicResource Settings_AutoDetect}" Style="{StaticResource iOS26.SettingsItem.Title}" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                  <ComboBox x:Name="JavaAutoSearchCombo" Grid.Column="1" 
                                            Width="280" HorizontalAlignment="Right"
                                            Style="{StaticResource iOS26.GlassComboBox}"
@@ -615,7 +660,8 @@
                                             <ComboBoxItem Content="Java 25" Tag="25"/>
                                         </ComboBox>
                                         <Button x:Name="JavaRuntimeDownloadBtn" Content="下载并安装" Margin="10,0,0,0"
-                                                Padding="16,6" FontSize="12" Cursor="Hand"
+                                                Height="34" Padding="18,0" FontSize="12"
+                                                Style="{StaticResource iOS26.CapsuleButtonBrand}"
                                                 Click="DownloadJavaRuntime_Click"/>
                                     </StackPanel>
                                 </Grid>
@@ -646,22 +692,20 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{DynamicResource Settings_AllocationMode}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                 
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Background="{DynamicResource Surface4Brush}" VerticalAlignment="Center">
-                                    <Border CornerRadius="{StaticResource RadiusSmall}" Background="{DynamicResource GlassMediumBrush}" Padding="2">
-                                        <Grid x:Name="MemoryModeGroup"
-                                              seg:SegmentedIndicator.Host="True"
-                                              seg:SegmentedIndicator.Indicator="{Binding ElementName=MemoryModePill}">
-                                            <Canvas IsHitTestVisible="False">
-                                                <Border x:Name="MemoryModePill" CornerRadius="{StaticResource RadiusSmall}" Opacity="0"
-                                                        Background="{DynamicResource AccentBrush}"/>
-                                            </Canvas>
-                                            <StackPanel Orientation="Horizontal">
-                                                 <RadioButton x:Name="AutoMemoryRadio" Content="{DynamicResource Settings_Auto}" IsChecked="True" Style="{StaticResource SegmentRadioButtonStyle}" GroupName="MemMode" Checked="AutoMemoryRadio_Checked"/>
-                                                 <RadioButton x:Name="CustomMemoryRadio" Content="{DynamicResource Settings_Custom}" Style="{StaticResource SegmentRadioButtonStyle}" GroupName="MemMode" Checked="CustomMemoryRadio_Checked"/>
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                </StackPanel>
+                                <Border Grid.Column="1" Style="{StaticResource iOS26.Segmented}" VerticalAlignment="Center">
+                                    <Grid x:Name="MemoryModeGroup"
+                                          seg:SegmentedIndicator.Host="True"
+                                          seg:SegmentedIndicator.Indicator="{Binding ElementName=MemoryModePill}">
+                                        <Canvas IsHitTestVisible="False">
+                                            <Border x:Name="MemoryModePill" CornerRadius="16" Opacity="0"
+                                                    Background="{DynamicResource LiquidAccentBrush}"/>
+                                        </Canvas>
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton x:Name="AutoMemoryRadio" Content="{DynamicResource Settings_Auto}" IsChecked="True" Style="{StaticResource iOS26.SegmentItem}" GroupName="MemMode" Checked="AutoMemoryRadio_Checked"/>
+                                            <RadioButton x:Name="CustomMemoryRadio" Content="{DynamicResource Settings_Custom}" Style="{StaticResource iOS26.SegmentItem}" GroupName="MemMode" Checked="CustomMemoryRadio_Checked"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
                             </Grid>
                         </Border>
 
@@ -728,10 +772,14 @@
                                             </StackPanel>
                                             
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="Current" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,10,0"
-                                                           Visibility="{Binding Path=IsCurrent, Converter={StaticResource BoolToVis}}"/>
+                                                <Border Background="{DynamicResource AccentGlassMediumBrush}"
+                                                        BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
+                                                        CornerRadius="8" Padding="7,2" Margin="0,0,10,0"
+                                                        Visibility="{Binding Path=IsCurrent, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="当前" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                                                </Border>
                                                 
-                                                <Button Content="Remove" 
+                                                <Button Content="移除" 
                                                         Click="RemoveAccount_Click" 
                                                         Tag="{Binding}"
                                                         Background="Transparent" BorderThickness="0" Foreground="{DynamicResource DangerBrush}"
@@ -757,9 +805,10 @@
                                                TextWrapping="Wrap" Margin="0,4,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="导出账号" Click="ExportAccounts_Click" Padding="12,6"
-                                            Background="{StaticResource iOS26.Accent}" Margin="0,0,8,0"/>
-                                    <Button Content="导入账号" Click="ImportAccounts_Click" Padding="12,6"/>
+                                    <Button Content="导出账号" Click="ExportAccounts_Click" Height="32" Padding="14,0"
+                                            Style="{StaticResource iOS26.CapsuleButtonBrand}" Margin="0,0,8,0"/>
+                                    <Button Content="导入账号" Click="ImportAccounts_Click" Height="32" Padding="14,0"
+                                            Style="{StaticResource iOS26.SecondaryButton}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -773,14 +822,16 @@
                                 </Grid.ColumnDefinitions>
                                 
                                 <ui:TextBox x:Name="OfflineUsernameBox" 
-                                           PlaceholderText="Offline Username"
+                                           PlaceholderText="离线玩家名"
                                            Width="200" 
                                            HorizontalAlignment="Left"
                                            Margin="0,0,10,0"/>
 
                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                     <Button Content="{DynamicResource Settings_AddOffline}" Click="AddOfflineAccount_Click" Margin="0,0,8,0" Padding="12,6"/>
-                                     <Button Content="{DynamicResource Settings_Microsoft}" Click="AddMicrosoftAccount_Click" Padding="12,6" Background="{StaticResource iOS26.Accent}"/>
+                                     <Button Content="{DynamicResource Settings_AddOffline}" Click="AddOfflineAccount_Click" Margin="0,0,8,0" Height="34" Padding="14,0"
+                                             Style="{StaticResource iOS26.SecondaryButton}"/>
+                                     <Button Content="{DynamicResource Settings_Microsoft}" Click="AddMicrosoftAccount_Click" Height="34" Padding="16,0"
+                                             Style="{StaticResource iOS26.CapsuleButtonBrand}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -813,8 +864,10 @@
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Content="登录外置账号" Click="AddYggdrasilAccount_Click" Padding="12,6" Background="{StaticResource iOS26.Accent}" Margin="0,0,8,0"/>
-                                    <Button Content="测试连接" Click="TestYggdrasilServer_Click" Padding="12,6"/>
+                                    <Button Content="登录外置账号" Click="AddYggdrasilAccount_Click" Height="34" Padding="16,0"
+                                            Style="{StaticResource iOS26.CapsuleButtonBrand}" Margin="0,0,8,0"/>
+                                    <Button Content="测试连接" Click="TestYggdrasilServer_Click" Height="34" Padding="14,0"
+                                            Style="{StaticResource iOS26.SecondaryButton}"/>
                                     <TextBlock x:Name="YggdrasilStatusText" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}" Margin="10,0,0,0"/>
                                 </StackPanel>
                             </StackPanel>
@@ -875,7 +928,7 @@
                                               seg:SegmentedIndicator.Indicator="{Binding ElementName=LanguagePill}">
                                             <Canvas IsHitTestVisible="False">
                                                 <Border x:Name="LanguagePill" CornerRadius="16" Opacity="0"
-                                                        Background="{DynamicResource AccentBrush}"/>
+                                                        Background="{DynamicResource LiquidAccentBrush}"/>
                                             </Canvas>
                                             <StackPanel Orientation="Horizontal">
                                                 <RadioButton x:Name="EnglishRadio" Content="{DynamicResource Settings_English}" IsChecked="True" GroupName="Lang" Checked="Language_Changed"
@@ -890,12 +943,12 @@
                         </Border>
                         
                         <!-- Check Update -->
-                         <Button Command="{Binding CheckUpdateCommand}" Background="Transparent" BorderThickness="0" Padding="0">
+                         <Button Command="{Binding CheckUpdateCommand}" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand">
                              <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Border Style="{StaticResource iOS26.SettingsItem}" BorderThickness="0" Background="Transparent">
                                         <Grid>
-                                             <TextBlock Text="{DynamicResource Settings_CheckUpdate}" Style="{StaticResource iOS26.SettingsItem.Title}" Foreground="{StaticResource iOS26.Accent}"/>
+                                             <TextBlock Text="{DynamicResource Settings_CheckUpdate}" Style="{StaticResource iOS26.SettingsItem.Title}" Foreground="{DynamicResource AccentBrush}"/>
                                              <TextBlock Text="{Binding CurrentVersionText}" Style="{StaticResource iOS26.SettingsItem.Value}"/>
                                         </Grid>
                                     </Border>

@@ -28,11 +28,15 @@ namespace TsuruLauncher
             TsuruLauncher.Utilities.Logger.Initialize();
             TsuruLauncher.Utilities.Logger.Log("Application Started");
 
-            // Apply the saved appearance (mode + accent) before the first window renders
+            // 在首帧窗口构造前一次性加载语言、主题、玻璃通透度与镜面追光开关，
+            // 避免 MainViewModel 构造中途二次替换 MergedDictionaries 引发整树重绑卡顿。
             try
             {
                 var cfg = Services.ConfigService.Instance.Settings;
-                Services.ThemeService.Apply(cfg.ThemeMode, cfg.AccentColor);
+                if (!string.IsNullOrEmpty(cfg.Language))
+                    SwitchLanguage(cfg.Language);
+                Services.ThemeService.Apply(cfg.ThemeMode, cfg.AccentColor, cfg.GlassTransparency);
+                Services.Animation.LiquidGlassAssist.SetGlobalSpecularEnabled(cfg.EnableSpecularHighlight);
             }
             catch { }
 

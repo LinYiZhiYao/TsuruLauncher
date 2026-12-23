@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
+using System.Threading.Tasks;
 using TsuruLauncher.ViewModels;
 
 namespace TsuruLauncher.Services.Ecosystem
@@ -11,15 +12,38 @@ namespace TsuruLauncher.Services.Ecosystem
     {
         private const string BMCLAPI = "https://bmclapi2.bangbang93.com";
 
+        private static readonly HttpClient _httpClient = CreateHttpClient();
+
+        private static HttpClient CreateHttpClient()
+        {
+            var client = new HttpClient(new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
+            })
+            {
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/2.x");
+            return client;
+        }
+
+        private static string FetchStringSync(string url, int timeoutSeconds)
+        {
+            return Task.Run(async () =>
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+                return await _httpClient.GetStringAsync(url, cts.Token).ConfigureAwait(false);
+            }).GetAwaiter().GetResult();
+        }
+
         public List<LoaderVersionItem> GetForgeVersions(string mcVersion)
         {
             var results = new List<LoaderVersionItem>();
             try
             {
-                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
                 string url = $"{BMCLAPI}/forge/minecraft/{Uri.EscapeDataString(mcVersion)}";
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-                string json = client.GetStringAsync(url, cts.Token).GetAwaiter().GetResult();
+                string json = FetchStringSync(url, 8);
                 var versions = Newtonsoft.Json.Linq.JArray.Parse(json);
 
                 foreach (var v in versions.OrderByDescending(v =>
@@ -41,10 +65,8 @@ namespace TsuruLauncher.Services.Ecosystem
             var results = new List<LoaderVersionItem>();
             try
             {
-                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
                 string url = $"{BMCLAPI}/fabric-meta/v2/versions/loader/{Uri.EscapeDataString(mcVersion)}";
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                string json = client.GetStringAsync(url, cts.Token).GetAwaiter().GetResult();
+                string json = FetchStringSync(url, 10);
                 var versions = Newtonsoft.Json.Linq.JArray.Parse(json);
 
                 foreach (var v in versions)
@@ -66,10 +88,8 @@ namespace TsuruLauncher.Services.Ecosystem
             var results = new List<LoaderVersionItem>();
             try
             {
-                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
                 string url = $"{BMCLAPI}/optifine/versionList";
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-                string json = client.GetStringAsync(url, cts.Token).GetAwaiter().GetResult();
+                string json = FetchStringSync(url, 8);
                 var versions = Newtonsoft.Json.Linq.JArray.Parse(json);
 
                 foreach (var v in versions.Where(v => v["mcversion"]?.ToString() == mcVersion)

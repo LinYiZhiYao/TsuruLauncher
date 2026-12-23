@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:motion="clr-namespace:TsuruLauncher.Services.Animation"
              xmlns:converters="clr-namespace:TsuruLauncher.Converters"
              Startup="Application_Startup">
     <Application.Resources>
@@ -17,25 +18,30 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!-- ========== GLOBAL STYLES ========== -->
-            <Style TargetType="{x:Type TextBlock}">
-                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <!-- ⚠ 不再给 TextBlock 挂全局隐式 Foreground Style！
+                 WPF 隐式 Style Setter 优先级高于 Button/ContentPresenter 的继承 Foreground，
+                 此前导致全站所有绿色主按钮、选中胶囊里的文字全部被强行盖成黑色（绿底黑字）。
+                 默认前景色改为由 Window 级 TextElement.Foreground 继承，所有子控件按需覆盖。 -->
+
+            <Style TargetType="{x:Type ScrollViewer}">
+                <Setter Property="motion:LiquidGlassAssist.SmoothScroll" Value="True"/>
             </Style>
 
             <Style TargetType="{x:Type ui:Card}">
-                <Setter Property="Background" Value="{DynamicResource Surface5Brush}"/>
+                <Setter Property="Background" Value="{DynamicResource GlassMediumBrush}"/>
                 <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="Padding" Value="16"/>
             </Style>
 
             <Style TargetType="{x:Type ui:Button}">
-                <Setter Property="CornerRadius" Value="12"/>
+                <Setter Property="CornerRadius" Value="14"/>
                 <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
-                <Setter Property="Background" Value="{DynamicResource Surface5Brush}"/>
+                <Setter Property="Background" Value="{DynamicResource GlassLightBrush}"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                 <Style.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="{DynamicResource Surface4Brush}"/>
+                        <Setter Property="Background" Value="{DynamicResource GlassStrongBrush}"/>
                     </Trigger>
                 </Style.Triggers>
             </Style>

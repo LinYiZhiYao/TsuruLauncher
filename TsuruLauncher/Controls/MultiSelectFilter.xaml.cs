@@ -118,10 +118,6 @@ namespace TsuruLauncher.Controls
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            if (SearchHint != null)
-                SearchHint.Visibility = string.IsNullOrEmpty(SearchBox.Text)
-                    ? Visibility.Visible : Visibility.Collapsed;
-
             _view?.Refresh();
         }
 

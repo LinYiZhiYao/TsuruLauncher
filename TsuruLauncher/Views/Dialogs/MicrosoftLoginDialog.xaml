@@ -10,43 +10,48 @@
         ResizeMode="NoResize"
         WindowStyle="None"
         AllowsTransparency="True"
-        Background="Transparent">
+        Background="Transparent"
+        TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
 
-    <Border Background="{DynamicResource Surface3Brush}" CornerRadius="12" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
+    <Border Background="{DynamicResource SurfaceFloatingBrush}" CornerRadius="20" BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1.2" ClipToBounds="True">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="40"/>
+                <RowDefinition Height="44"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
+            <!-- 顶部液态玻璃折射光带 -->
+            <Border Grid.Row="0" Height="20" VerticalAlignment="Top" IsHitTestVisible="False"
+                    Background="{DynamicResource LiquidTopSheenBrush}"/>
+
             <!-- Title Bar -->
-            <Grid Grid.Row="0" Background="{DynamicResource Surface4Brush}" MouseLeftButtonDown="TitleBar_MouseDown">
-                <Border CornerRadius="12,12,0,0" Background="Transparent"/>
-                <TextBlock Text="Sign in with Microsoft" 
+            <Grid Grid.Row="0" Background="{DynamicResource TopBarBrush}" MouseLeftButtonDown="TitleBar_MouseDown">
+                <TextBlock Text="使用 Microsoft 账户登录" 
                            Foreground="{DynamicResource TextPrimaryBrush}" 
                            VerticalAlignment="Center" 
-                           Margin="15,0,0,0"
+                           Margin="16,0,0,0"
+                           FontSize="13.5"
                            FontWeight="SemiBold"/>
                 
                 <Button Content="✕" 
                         HorizontalAlignment="Right" 
-                        Width="40" 
+                        Width="40" Height="32" Margin="0,0,6,0"
                         Background="Transparent" 
                         BorderThickness="0" 
-                        Foreground="{DynamicResource TextPrimaryBrush}"
+                        Foreground="{DynamicResource TextSecondaryBrush}"
                         Click="CloseButton_Click"
                         Cursor="Hand"/>
             </Grid>
 
             <!-- WebView -->
-            <Border Grid.Row="1" Background="{DynamicResource Surface1Brush}" Margin="2,0,2,2" CornerRadius="0,0,10,10" ClipToBounds="True">
+            <Border Grid.Row="1" Background="{DynamicResource Surface1Brush}" Margin="4,0,4,4" CornerRadius="0,0,16,16" ClipToBounds="True">
                 <wv2:WebView2 x:Name="LoginWebView" Source="about:blank"/>
             </Border>
             
             <!-- Loading Overlay -->
             <Grid Grid.Row="1" x:Name="LoadingOverlay" Background="{DynamicResource ScrimBrush}" Visibility="Collapsed">
                 <ProgressBar IsIndeterminate="True" Width="200" Height="4" VerticalAlignment="Center"/>
-                <TextBlock Text="Processing login..." Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,30,0,0" VerticalAlignment="Center"/>
+                <TextBlock Text="正在验证登录状态…" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,30,0,0" VerticalAlignment="Center"/>
             </Grid>
         </Grid>
     </Border>

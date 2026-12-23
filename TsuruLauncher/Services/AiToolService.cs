@@ -622,9 +622,12 @@ namespace TsuruLauncher.Services
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(true); } catch { }
-                return (-1, so.Result ?? "", "命令超时（>" + timeoutMs / 1000 + "s）");
+                string partialOut = so.Wait(1000) ? (so.Result ?? "") : "";
+                return (-1, partialOut, "命令超时（>" + timeoutMs / 1000 + "s）");
             }
-            return (p.ExitCode, so.Result ?? "", se.Result ?? "");
+            string stdout = so.Wait(2000) ? (so.Result ?? "") : "";
+            string stderr = se.Wait(2000) ? (se.Result ?? "") : "";
+            return (p.ExitCode, stdout, stderr);
         }
 
         // ─────────────── 启动 ───────────────

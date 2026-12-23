@@ -22,6 +22,23 @@ namespace TsuruLauncher.Views
         private readonly Paragraph _paragraph = new Paragraph { Margin = new Thickness(0), LineHeight = 18 };
         private readonly List<LaunchLogEntry> _lines = new List<LaunchLogEntry>();
         private const int MaxLines = 3000;
+        private static readonly Brush RunningBrush = CreateFrozenBrush(0x4A, 0xDE, 0x80);
+        private static readonly Brush IdleBrush = CreateFrozenBrush(0x93, 0xA3, 0xB8);
+        private static readonly Brush ErrorLogBrush = CreateFrozenBrush(0xFF, 0x7B, 0x7B);
+        private static readonly Brush OutLogBrush = CreateFrozenBrush(0x8F, 0xA3, 0xBB);
+        private static readonly Brush CmdLogBrush = CreateFrozenBrush(0x7C, 0xC7, 0xFF);
+        private static readonly Brush ExitLogBrush = CreateFrozenBrush(0xFA, 0xCC, 0x15);
+        private static readonly Brush DefaultLogBrush = CreateFrozenBrush(0xC6, 0xD2, 0xE2);
+
+        private static Brush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var br = new SolidColorBrush(Color.FromRgb(r, g, b));
+            br.Freeze();
+            return br;
+        }
+
+        private bool _scrollPending;
+
         private bool _wrapped = true;
         private bool _subscribed;
 
@@ -74,8 +91,10 @@ namespace TsuruLauncher.Views
                 _subscribed = true;
             }
 
-            LogBox.Document.Blocks.Clear();
+            // 只清空段落内的 Inlines，绝不能清 Document.Blocks（否则 _paragraph 被移出文档，后续日志不可见！）
             _paragraph.Inlines.Clear();
+            if (!LogBox.Document.Blocks.Contains(_paragraph))
+                LogBox.Document.Blocks.Add(_paragraph);
             _lines.Clear();
             foreach (var entry in LaunchLogHub.Snapshot()) AddLine(entry, false);
             UpdateHeader();
@@ -127,7 +146,15 @@ namespace TsuruLauncher.Views
                 }
             }
 
-            if (autoScroll && AutoScrollCheck.IsChecked == true) ScrollToEnd();
+            if (autoScroll && AutoScrollCheck.IsChecked == true && !_scrollPending)
+            {
+                _scrollPending = true;
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    _scrollPending = false;
+                    ScrollToEnd();
+                }));
+            }
         }
 
         private void UpdateHeader()
@@ -136,23 +163,20 @@ namespace TsuruLauncher.Views
             SubTitleText.Text = LaunchLogHub.IsGameRunning ? "游戏运行中" : "游戏未运行（可保留日志查看）";
             StatusText.Text = LaunchLogHub.LastStatus;
             StateText.Text = LaunchLogHub.IsGameRunning ? "运行中" : "已结束";
-            StatusText.Foreground = LaunchLogHub.IsGameRunning ? new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)) : new SolidColorBrush(Color.FromRgb(0x93, 0xA3, 0xB8));
+            StatusText.Foreground = LaunchLogHub.IsGameRunning ? RunningBrush : IdleBrush;
             StateText.Foreground = StatusText.Foreground;
             StatusProgress.Value = Math.Max(0, Math.Min(100, LaunchLogHub.LastPercent));
         }
 
-        private static Brush BrushFor(LaunchLogKind kind)
+        private static Brush BrushFor(LaunchLogKind kind) => kind switch
         {
-            switch (kind)
-            {
-                case LaunchLogKind.Error: return new SolidColorBrush(Color.FromRgb(0xFF, 0x7B, 0x7B));
-                case LaunchLogKind.Out: return new SolidColorBrush(Color.FromRgb(0x8F, 0xA3, 0xBB));
-                case LaunchLogKind.Command: return new SolidColorBrush(Color.FromRgb(0x7C, 0xC7, 0xFF));
-                case LaunchLogKind.Exit: return new SolidColorBrush(Color.FromRgb(0xFA, 0xCC, 0x15));
-                case LaunchLogKind.Status: return new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80));
-                default: return new SolidColorBrush(Color.FromRgb(0xC6, 0xD2, 0xE2));
-            }
-        }
+            LaunchLogKind.Error => ErrorLogBrush,
+            LaunchLogKind.Out => OutLogBrush,
+            LaunchLogKind.Command => CmdLogBrush,
+            LaunchLogKind.Exit => ExitLogBrush,
+            LaunchLogKind.Status => RunningBrush,
+            _ => DefaultLogBrush
+        };
 
         private void ScrollToEnd()
         {
