@@ -15,9 +15,9 @@
 ; ═══════════════════════════════════════════════════════════════
 
 #define MyAppName "Tsuru Launcher"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Tsuru"
-#define MyAppURL "https://github.com/LinYiZhi-wp/TsuruLauncher"
+#define MyAppURL "https://github.com/linyizhiyao/TsuruLauncher"
 #define MyAppExeName "TsuruLauncher.exe"
 
 [Setup]
