@@ -203,7 +203,7 @@ namespace TsuruLauncher.Services.Ecosystem
                         BaseAddress = new Uri(baseUrl),
                         Timeout = TimeSpan.FromSeconds(14)
                     };
-                    client.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/1.2 (+https://github.com/LinYiZhiYao/TsuruLauncher)");
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/1.2 (+https://github.com/linyizhiyao/TsuruLauncher)");
                     _clients[baseUrl] = client;
                 }
                 return client;
