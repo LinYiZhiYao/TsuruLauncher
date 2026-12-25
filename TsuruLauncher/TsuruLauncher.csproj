@@ -10,11 +10,12 @@
     <Product>Tsuru Launcher</Product>
     <Company>Tsuru</Company>
     <Title>Tsuru Launcher</Title>
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
     <ApplicationIcon>Assets\tsuru-icon.ico</ApplicationIcon>
 
+    <TieredPGO>true</TieredPGO>
     <!-- 发布包里不带第三方包的 XML 文档和 PDB 符号（约 2 MB，运行完全用不到）：
          它们只会让安装包变大、磁盘占用变多，对启动和运行没有任何帮助。
          保留 .pri（WinRT 资源索引）和 .dll.config，这两个是真的会用到。 -->
@@ -44,10 +45,7 @@
     <PackageReference Include="Markdig" Version="0.37.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <!-- SharpZipLib 已移除：全项目的压缩/解压都走 .NET 自带的 System.IO.Compression
-         （ModpackService / GameExportService / JavaRuntimeService 无一例外），
-         这个包一次都没被引用，挂着只是让启动时多加载一个程序集。 -->
-    <PackageReference Include="System.Management" Version="8.0.0" />
+    <!-- SharpZipLib / System.Management 已移除：全项目无任何 C# 引用，移除后减少包体与冷启动程序集加载。 -->
     <PackageReference Include="WPF-UI" Version="3.0.4" />
   </ItemGroup>
 

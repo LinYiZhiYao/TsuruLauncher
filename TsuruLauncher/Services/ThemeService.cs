@@ -68,16 +68,17 @@ namespace TsuruLauncher.Services
             _ => DarkMode
         };
 
-        /// <summary>Accent presets — plain, widely used hues.</summary>
+        /// <summary>Accent presets — 现代珠宝色阶 + 苹果/Vercel 级极简曜石黑。</summary>
         public static IReadOnlyList<AccentSwatch> AccentPresets { get; } = new List<AccentSwatch>
         {
-            new AccentSwatch { Key = "green",  DisplayName = "翠绿", Hex = "#4ADE80" },
-            new AccentSwatch { Key = "blue",   DisplayName = "天蓝", Hex = "#5B9BF8" },
-            new AccentSwatch { Key = "violet", DisplayName = "紫罗兰", Hex = "#A78BFA" },
-            new AccentSwatch { Key = "cyan",   DisplayName = "青碧", Hex = "#2DD4BF" },
-            new AccentSwatch { Key = "orange", DisplayName = "落日橙", Hex = "#FB923C" },
-            new AccentSwatch { Key = "rose",   DisplayName = "胭脂", Hex = "#F472B6" },
-            new AccentSwatch { Key = "amber",  DisplayName = "琥珀", Hex = "#FACC15" }
+            new AccentSwatch { Key = "green",    DisplayName = "翡玉绿", Hex = "#10B981" },
+            new AccentSwatch { Key = "obsidian", DisplayName = "曜石黑", Hex = "#18181B" },
+            new AccentSwatch { Key = "blue",     DisplayName = "钴海蓝", Hex = "#3B82F6" },
+            new AccentSwatch { Key = "violet",   DisplayName = "鸢尾紫", Hex = "#8B5CF6" },
+            new AccentSwatch { Key = "cyan",     DisplayName = "青黛碧", Hex = "#14B8A6" },
+            new AccentSwatch { Key = "orange",   DisplayName = "琥珀橙", Hex = "#F97316" },
+            new AccentSwatch { Key = "rose",     DisplayName = "绯樱粉", Hex = "#EC4899" },
+            new AccentSwatch { Key = "amber",    DisplayName = "流光金", Hex = "#F59E0B" }
         };
 
         public const string SystemAccentKey = "system";
@@ -144,7 +145,7 @@ namespace TsuruLauncher.Services
             if (string.IsNullOrWhiteSpace(accent)) return AccentPresets[0].Hex;
 
             if (string.Equals(accent, SystemAccentKey, StringComparison.OrdinalIgnoreCase))
-                return SystemAccentHex() ?? AccentPresets[1].Hex;
+                return SystemAccentHex() ?? AccentPresets[2].Hex;
 
             if (accent.StartsWith("#") && accent.Length >= 7)
                 return NormalizeHex(accent);
@@ -215,18 +216,71 @@ namespace TsuruLauncher.Services
             // accent ramp derived from the single base colour
             var accent = ToColor(accentHex);
             var (ah, asat, al) = ToHsl(accent);
+            bool isMonochrome = asat < 12;
 
-            // 浅色模式下把强调色压深：亮色强调色当文字/图标用会看不清（对比度 < 2）
-            double lightnessCeiling = mode == ThemeMode.Light ? 36 : 70;
-            double lightnessFloor = mode == ThemeMode.Light ? 28 : 48;
-            double mainL = Math.Clamp(al, lightnessFloor, lightnessCeiling);
-            if (mode == ThemeMode.Light && asat < 45) asat = Math.Min(asat + 12, 100);
-            var accentMain = FromHsl(ah, asat, mainL);
-            var accentHover = FromHsl(ah, Math.Min(asat * 1.06, 100), Math.Min(mainL + 8, 82));
-            var accentDim = FromHsl(ah, asat, Math.Max(mainL - 16, 26));
-            var accentLight = FromHsl(ah, Math.Max(asat - 12, 30), Math.Min(mainL + 20, 86));
-            // 浅色模式的强调色被压深了，前景改用白色才够清楚；深色模式强调色偏亮，用深色文字
-            var accentFg = mode == ThemeMode.Light ? Colors.White : FromHsl(ah, Math.Min(asat, 60), 9);
+            Color accentMain;
+            Color accentHover;
+            Color accentDim;
+            Color accentLight;
+            Color btnBase;
+            Color btnHover;
+            Color btnPress;
+            Color accentFg;
+
+            if (isMonochrome)
+            {
+                // 曜石黑 / 极简银（Apple / Vercel / Linear 风格无彩高定）
+                if (mode == ThemeMode.Light)
+                {
+                    accentMain = Color.FromRgb(0x18, 0x18, 0x1B);
+                    accentHover = Color.FromRgb(0x27, 0x27, 0x2A);
+                    accentDim = Color.FromRgb(0x09, 0x09, 0x0B);
+                    accentLight = Color.FromRgb(0x52, 0x52, 0x5B);
+                    btnBase = Color.FromRgb(0x18, 0x18, 0x1B);
+                    btnHover = Color.FromRgb(0x27, 0x27, 0x2B);
+                    btnPress = Color.FromRgb(0x0C, 0x0C, 0x0F);
+                    accentFg = Colors.White;
+                }
+                else
+                {
+                    accentMain = Color.FromRgb(0xF4, 0xF4, 0xF5);
+                    accentHover = Color.FromRgb(0xFF, 0xFF, 0xFF);
+                    accentDim = Color.FromRgb(0xD4, 0xD4, 0xD8);
+                    accentLight = Color.FromRgb(0xFF, 0xFF, 0xFF);
+                    btnBase = Color.FromRgb(0xF2, 0xF4, 0xF7);
+                    btnHover = Color.FromRgb(0xFF, 0xFF, 0xFF);
+                    btnPress = Color.FromRgb(0xDC, 0xE1, 0xE8);
+                    accentFg = Color.FromRgb(0x0B, 0x0D, 0x12);
+                }
+            }
+            else
+            {
+                // 图标/文字用强调色（浅色沉稳不刺眼，深色明快通透）
+                double textL = mode == ThemeMode.Light
+                    ? Math.Clamp(al, 34, 44)
+                    : Math.Clamp(Math.Max(al, 54), 52, 68);
+                double textSat = Math.Clamp(asat, 52, 90);
+                accentMain = FromHsl(ah, textSat, textL);
+                accentHover = FromHsl(ah, Math.Min(textSat * 1.04, 96), Math.Min(textL + 6, 76));
+                accentDim = FromHsl(ah, textSat, Math.Max(textL - 10, 24));
+                accentLight = FromHsl(ah, Math.Max(textSat - 10, 36), Math.Min(textL + 16, 84));
+
+                // 主按钮/激活胶囊专用色：与文字强调色解耦，杜绝浅色泥泞暗绿与深色刺眼荧光绿
+                // 蓝/紫等冷色视觉亮度低，明度抬高到 48–56%；绿/青/橙等保持 36–43% 高级冷缎面质感
+                bool isCoolDeepHue = ah >= 205 && ah <= 295;
+                double btnL = isCoolDeepHue
+                    ? (mode == ThemeMode.Light ? Math.Clamp(al, 46, 56) : Math.Clamp(al, 50, 58))
+                    : (mode == ThemeMode.Light ? Math.Clamp(al, 35, 41) : Math.Clamp(al, 37, 43));
+                double btnSat = Math.Clamp(asat, 62, 86);
+                btnBase = FromHsl(ah, btnSat, btnL);
+                btnHover = FromHsl(ah, Math.Min(btnSat + 3, 92), Math.Min(btnL + 4.5, 68));
+                btnPress = FromHsl(ah, btnSat, Math.Max(btnL - 5, 24));
+
+                // 按感知亮度自动决定纯白或深墨文字（绝大部分珠宝色用纯白字，高明度金黄用深墨字）
+                accentFg = PerceivedLuminance(btnBase) > 0.46
+                    ? Color.FromRgb(0x0B, 0x0F, 0x14)
+                    : Colors.White;
+            }
 
             // WPF-UI 自己的控件（ui:TextBox 占位符、ui:Button 等）需要显式切主题，
             // 否则浅色模式下它们的文字/占位符仍是深色主题的白色
@@ -347,10 +401,10 @@ namespace TsuruLauncher.Services
                     (ApplyAlpha(accentMain, 0x5E), 0.45),
                     (Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF), 1.0));
 
-                // 顶部折射镜面反光带
+                // 顶部柔和折射光带（克制清透，不再像旧版塑料发白）
                 LinearGradient(d, "LiquidTopSheenBrush",
-                    (Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF), 0.0),
-                    (Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF), 0.5),
+                    (Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF), 0.0),
+                    (Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), 0.5),
                     (Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
 
                 // 液态悬浮岛底色
@@ -453,22 +507,56 @@ namespace TsuruLauncher.Services
                 Brush(d, "SliderThumbBorderBrush", Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF));
             }
 
-            // 品牌强调色液态玻璃渐变（主按钮 / 激活态胶囊）
-            LinearGradient(d, "LiquidAccentBrush",
-                (Mix(accentMain, Colors.White, mode == ThemeMode.Light ? 0.16 : 0.20), 0.0),
-                (accentMain, 0.48),
-                (accentDim, 1.0));
-            LinearGradient(d, "LiquidAccentHoverBrush",
-                (Mix(accentHover, Colors.White, mode == ThemeMode.Light ? 0.18 : 0.24), 0.0),
-                (accentHover, 0.55),
-                (accentMain, 1.0));
+            // ── 2026 Apple iOS 26 × Linear 高定缎面主按钮体系 ──
+            // 摒弃 2007 Vista 塑料强渐变与 16px 白光条，改用 HSL 纯净微梯度（零掺黑发脏）+ 1px 发丝高光环 + 柔和氛围阴影
+            if (isMonochrome)
+            {
+                LinearGradient(d, "LiquidAccentBrush",
+                    (Mix(btnBase, Colors.White, mode == ThemeMode.Light ? 0.08 : 0.04), 0.0),
+                    (btnBase, 0.52),
+                    (Mix(btnBase, Colors.Black, mode == ThemeMode.Light ? 0.08 : 0.05), 1.0));
+                LinearGradient(d, "LiquidAccentHoverBrush",
+                    (Mix(btnHover, Colors.White, 0.06), 0.0),
+                    (btnHover, 0.52),
+                    (Mix(btnHover, Colors.Black, 0.04), 1.0));
+            }
+            else
+            {
+                var (bh, bs, bl) = ToHsl(btnBase);
+                var (hh, hs, hl) = ToHsl(btnHover);
+                LinearGradient(d, "LiquidAccentBrush",
+                    (FromHsl(bh, Math.Max(bs - 3, 45), Math.Min(bl + 4.0, 74)), 0.0),
+                    (btnBase, 0.50),
+                    (FromHsl(bh, Math.Min(bs + 3, 94), Math.Max(bl - 4.2, 22)), 1.0));
+                LinearGradient(d, "LiquidAccentHoverBrush",
+                    (FromHsl(hh, Math.Max(hs - 2, 48), Math.Min(hl + 3.5, 78)), 0.0),
+                    (btnHover, 0.50),
+                    (FromHsl(hh, Math.Min(hs + 3, 96), Math.Max(hl - 3.5, 24)), 1.0));
+            }
+            Brush(d, "LiquidAccentPressedBrush", btnPress);
+            d["LiquidAccentShadowColor"] = isMonochrome
+                ? Color.FromRgb(0x09, 0x09, 0x0B)
+                : btnBase;
+
+            // 1px 内层顶部发丝高光环（inset 0 1px 0 rgba(255,255,255,0.34) + 极细底部暗线立体收边）
+            LinearGradient(d, "LiquidButtonRimBrush",
+                (Color.FromArgb(isMonochrome && mode != ThemeMode.Light ? (byte)0xCC : (mode == ThemeMode.Light ? (byte)0x66 : (byte)0x58), 0xFF, 0xFF, 0xFF), 0.0),
+                (Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), 0.36),
+                (Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.76),
+                (Color.FromArgb(mode == ThemeMode.Light ? (byte)0x24 : (byte)0x28, 0x00, 0x00, 0x00), 1.0));
+
+            // 1px 精致外框（浅色模式用深同色细线勾勒锐度，深色模式用微亮同色光学边缘）
+            LinearGradient(d, "LiquidAccentOuterBorderBrush",
+                (mode == ThemeMode.Light ? Mix(btnBase, Colors.Black, 0.14) : ApplyAlpha(Mix(btnBase, Colors.White, 0.36), 0xB2), 0.0),
+                (mode == ThemeMode.Light ? Mix(btnBase, Colors.Black, 0.24) : ApplyAlpha(Mix(btnBase, Colors.Black, 0.18), 0x8C), 1.0));
+
             LinearGradient(d, "LiquidNavPillBrush",
-                (ApplyAlpha(Mix(accentMain, Colors.White, 0.22), mode == ThemeMode.Light ? (byte)0x38 : (byte)0x42), 0.0),
-                (ApplyAlpha(accentMain, mode == ThemeMode.Light ? (byte)0x20 : (byte)0x28), 1.0));
+                (ApplyAlpha(Mix(accentMain, Colors.White, 0.16), mode == ThemeMode.Light ? (byte)0x28 : (byte)0x32), 0.0),
+                (ApplyAlpha(accentMain, mode == ThemeMode.Light ? (byte)0x18 : (byte)0x20), 1.0));
             LinearGradient45(d, "LiquidPillBorderBrush",
-                (ApplyAlpha(Colors.White, mode == ThemeMode.Light ? (byte)0xF4 : (byte)0x68), 0.0),
-                (ApplyAlpha(accentMain, 0x58), 0.5),
-                (ApplyAlpha(Colors.White, mode == ThemeMode.Light ? (byte)0xB0 : (byte)0x34), 1.0));
+                (ApplyAlpha(Colors.White, mode == ThemeMode.Light ? (byte)0xD8 : (byte)0x4E), 0.0),
+                (ApplyAlpha(accentMain, 0x3C), 0.5),
+                (ApplyAlpha(Colors.White, mode == ThemeMode.Light ? (byte)0x88 : (byte)0x22), 1.0));
             Brush(d, "GlassBorderSolidBrush", mode == ThemeMode.Light ? Color.FromArgb(0x32, 0x64, 0x74, 0x8B) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
 
             // semantic（浅色模式下加深，否则亮色语义色当文字用对比度不足）
@@ -553,6 +641,16 @@ namespace TsuruLauncher.Services
             foreach (var (c, o) in stops) lg.GradientStops.Add(new GradientStop(c, o));
             lg.Freeze();
             d[key] = lg;
+        }
+
+        private static double PerceivedLuminance(Color c)
+        {
+            static double Lin(byte v)
+            {
+                double s = v / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
         }
 
         private static Color ApplyAlpha(Color c, byte? alpha)

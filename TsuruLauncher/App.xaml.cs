@@ -1,3 +1,8 @@
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using TsuruLauncher.Controls;
 
@@ -5,6 +10,11 @@ namespace TsuruLauncher
 {
     public partial class App : Application
     {
+        private const string SingleInstanceMutexName = "Local\\TsuruLauncher_SingleInstance_Mutex_v1";
+        private const string SingleInstancePipeName = "TsuruLauncher_SingleInstance_Pipe_v1";
+        private Mutex? _singleInstanceMutex;
+        private CancellationTokenSource? _pipeServerCts;
+
         public App()
         {
             // Global Exception Handling
@@ -28,6 +38,29 @@ namespace TsuruLauncher
             TsuruLauncher.Utilities.Logger.Initialize();
             TsuruLauncher.Utilities.Logger.Log("Application Started");
 
+            // 单实例守卫（自动化自检 / 截图 / TSURU_MULTI_INSTANCE=1 允许并存，避免测试互相阻塞）
+            bool bypassSingleInstance =
+                !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TSURU_SELFTEST")) ||
+                Environment.GetEnvironmentVariable("TSURU_MULTI_INSTANCE") == "1" ||
+                (e.Args != null && e.Args.Any(a => string.Equals(a, "--screenshot", StringComparison.OrdinalIgnoreCase)));
+
+            if (!bypassSingleInstance)
+            {
+                bool createdNew = false;
+                try
+                {
+                    _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out createdNew);
+                }
+                catch { createdNew = true; }
+
+                if (!createdNew)
+                {
+                    ForwardArgsToRunningInstance(e.Args ?? Array.Empty<string>());
+                    Shutdown();
+                    return;
+                }
+            }
+
             // 在首帧窗口构造前一次性加载语言、主题、玻璃通透度与镜面追光开关，
             // 避免 MainViewModel 构造中途二次替换 MergedDictionaries 引发整树重绑卡顿。
             try
@@ -43,23 +76,13 @@ namespace TsuruLauncher
             var mainWindow = new MainWindow();
             mainWindow.Show();
 
-            // --page <tag>：启动后直接进入指定页面（home / resources / download / lab / settings）
-            try
+            if (!bypassSingleInstance)
+                StartSingleInstancePipeServer(mainWindow);
+
+            // 处理启动命令行参数（--page / --launch / 双击 .mrpack 或 .jar）
+            if (e.Args != null && e.Args.Length > 0)
             {
-                if (e.Args != null)
-                {
-                    int index = Array.FindIndex(e.Args, a => string.Equals(a, "--page", StringComparison.OrdinalIgnoreCase));
-                    if (index >= 0 && index + 1 < e.Args.Length)
-                    {
-                        string tag = e.Args[index + 1].ToLowerInvariant().Trim();
-                        mainWindow.Dispatcher.BeginInvoke(new Action(() => mainWindow.NavigateTo(tag)), System.Windows.Threading.DispatcherPriority.Loaded);
-                        TsuruLauncher.Utilities.Logger.Log("[Startup] --page " + tag);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                TsuruLauncher.Utilities.Logger.LogError(ex, "App --page");
+                HandleExternalArguments(mainWindow, e.Args, isStartup: true);
             }
 
             // --audit-ui：遍历可视树检查文字对比度（开发自检，配合浅色/深色主题排查看不清的文字）
@@ -341,10 +364,191 @@ namespace TsuruLauncher
         /// </summary>
         protected override void OnExit(ExitEventArgs e)
         {
+            try { _pipeServerCts?.Cancel(); } catch { }
+            try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+            try { _singleInstanceMutex?.Dispose(); } catch { }
             try { Services.ConfigService.Instance.FlushPendingSave(); } catch { }
             // 日志是异步写的：正常退出时把队列里剩下的行落盘再收线程。
             try { Utilities.Logger.Shutdown(); } catch { }
             base.OnExit(e);
+        }
+
+        private static void ForwardArgsToRunningInstance(string[] args)
+        {
+            try
+            {
+                using var client = new NamedPipeClientStream(".", SingleInstancePipeName, PipeDirection.Out);
+                client.Connect(1500);
+                using var writer = new StreamWriter(client, new UTF8Encoding(false)) { AutoFlush = true };
+                writer.Write(string.Join("\n", args));
+            }
+            catch { }
+        }
+
+        private void StartSingleInstancePipeServer(MainWindow mainWindow)
+        {
+            _pipeServerCts = new CancellationTokenSource();
+            var ct = _pipeServerCts.Token;
+            _ = Task.Run(async () =>
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    try
+                    {
+                        using var server = new NamedPipeServerStream(
+                            SingleInstancePipeName, PipeDirection.In, 1,
+                            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                        await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                        using var reader = new StreamReader(server, Encoding.UTF8);
+                        string payload = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+                        string[] forwarded = string.IsNullOrEmpty(payload)
+                            ? Array.Empty<string>()
+                            : payload.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+                        await mainWindow.Dispatcher.InvokeAsync(() =>
+                        {
+                            BringMainWindowToFront(mainWindow);
+                            if (forwarded.Length > 0)
+                                HandleExternalArguments(mainWindow, forwarded, isStartup: false);
+                        });
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { await Task.Delay(300, ct).ConfigureAwait(false); }
+                }
+            }, ct);
+        }
+
+        private static void BringMainWindowToFront(Window win)
+        {
+            try
+            {
+                if (!win.IsVisible) win.Show();
+                if (win.WindowState == WindowState.Minimized) win.WindowState = WindowState.Normal;
+                win.Activate();
+                // 绕过 Windows 前台窗口锁定：短促置顶再复位
+                bool wasTop = win.Topmost;
+                win.Topmost = true;
+                win.Topmost = wasTop;
+                win.Focus();
+            }
+            catch { }
+        }
+
+        private static void HandleExternalArguments(MainWindow mainWindow, string[] args, bool isStartup)
+        {
+            try
+            {
+                int pageIdx = Array.FindIndex(args, a => string.Equals(a, "--page", StringComparison.OrdinalIgnoreCase));
+                if (pageIdx >= 0 && pageIdx + 1 < args.Length)
+                {
+                    string tag = args[pageIdx + 1].ToLowerInvariant().Trim();
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        mainWindow.NavigateTo(tag);
+                    }), System.Windows.Threading.DispatcherPriority.Loaded);
+                    TsuruLauncher.Utilities.Logger.Log("[Args] --page " + tag);
+                }
+
+                if (args.Any(a => string.Equals(a, "--palette", StringComparison.OrdinalIgnoreCase)))
+                {
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        await Task.Delay(180);
+                        mainWindow.ToggleCommandPalette();
+                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                if (args.Any(a => string.Equals(a, "--wizard", StringComparison.OrdinalIgnoreCase)))
+                {
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        mainWindow.NavigateTo("download");
+                        await Task.Delay(250);
+                        if (mainWindow.RootFrame?.Content is Views.DownloadPage dp &&
+                            dp.DataContext is ViewModels.DownloadViewModel dvm)
+                            dvm.OpenWizardCommand.Execute(null);
+                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                int vsIdx = Array.FindIndex(args, a => string.Equals(a, "--versionsettings", StringComparison.OrdinalIgnoreCase));
+                if (vsIdx >= 0)
+                {
+                    string tab = (vsIdx + 1 < args.Length && !args[vsIdx + 1].StartsWith("--")) ? args[vsIdx + 1] : "general";
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        if (mainWindow.DataContext is ViewModels.MainViewModel vm)
+                        {
+                            var v = vm.SelectedVersion ?? vm.GameVersions.FirstOrDefault();
+                            if (v != null) mainWindow.RootFrame.Navigate(new Views.VersionSettingsPage(v, tab));
+                        }
+                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                if (args.Any(a => string.Equals(a, "--versionselector", StringComparison.OrdinalIgnoreCase)))
+                {
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        mainWindow.RootFrame.Navigate(new Views.VersionSelectorPage(_ => { }));
+                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                if (args.Any(a => string.Equals(a, "--loaderselection", StringComparison.OrdinalIgnoreCase)))
+                {
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        mainWindow.RootFrame.Navigate(new Views.LoaderSelectionPage(new Models.DownloadableVersion { Id = "1.21.4", Type = "release" }));
+                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                if (args.Any(a => string.Equals(a, "--downloadmanager", StringComparison.OrdinalIgnoreCase)))
+                {
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        mainWindow.RootFrame.Navigate(new Views.DownloadManagerPage());
+                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                int launchIdx = Array.FindIndex(args, a => string.Equals(a, "--launch", StringComparison.OrdinalIgnoreCase));
+                if (launchIdx >= 0 && launchIdx + 1 < args.Length)
+                {
+                    string targetVersionId = args[launchIdx + 1].Trim();
+                    mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                        if (mainWindow.DataContext is ViewModels.MainViewModel vm)
+                            await vm.LaunchVersionByIdAsync(targetVersionId);
+                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
+                // 双击关联文件或命令行传入 .mrpack / .jar
+                foreach (var arg in args)
+                {
+                    if (string.IsNullOrWhiteSpace(arg) || arg.StartsWith("--", StringComparison.Ordinal)) continue;
+                    if (!File.Exists(arg)) continue;
+                    string ext = Path.GetExtension(arg).ToLowerInvariant();
+                    if (ext == ".mrpack" || ext == ".jar" || ext == ".png")
+                    {
+                        string filePath = arg;
+                        mainWindow.Dispatcher.BeginInvoke(new Action(async () =>
+                        {
+                            if (isStartup) await mainWindow.WaitForSplashDismissedAsync();
+                            await mainWindow.HandleDroppedFilesAsync(new[] { filePath });
+                        }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                TsuruLauncher.Utilities.Logger.LogError(ex, "HandleExternalArguments");
+            }
         }
 
         /// <summary>

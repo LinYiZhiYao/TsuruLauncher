@@ -105,28 +105,29 @@
             </Setter>
         </Style>
 
-        <!-- ============ 主按钮：强调色实心胶囊 ============ -->
+        <!-- ============ 主按钮：2026 高定缎面胶囊 + 1px 发丝高光边 ============ -->
         <Style x:Key="LabPrimaryPill" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}"/>
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource LiquidAccentBrush}"/>
             <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Padding" Value="18,7"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
                             <Border x:Name="Bd" CornerRadius="16" Background="{TemplateBinding Background}"
+                                    BorderBrush="{DynamicResource LiquidAccentOuterBorderBrush}" BorderThickness="1"
                                     SnapsToDevicePixels="True"/>
-
-                            <!-- 悬停 / 按下高亮：叠加层动画 -->
                             <Border x:Name="HoverBd" CornerRadius="16"
-                                    Background="{DynamicResource AccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
+                                    Background="{DynamicResource LiquidAccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
                             <Border x:Name="PressBd" CornerRadius="16"
-                                    Background="{DynamicResource AccentDimBrush}" Opacity="0" IsHitTestVisible="False"/>
-
+                                    Background="{DynamicResource LiquidAccentPressedBrush}" Opacity="0" IsHitTestVisible="False"/>
+                            <Border CornerRadius="15" Margin="1" BorderThickness="1"
+                                    BorderBrush="{DynamicResource LiquidButtonRimBrush}" IsHitTestVisible="False"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Margin="{TemplateBinding Padding}"/>
                         </Grid>
@@ -347,9 +348,9 @@
                                                     <GradientStop Color="{DynamicResource AccentDimColor}" Offset="1"/>
                                                 </LinearGradientBrush>
                                             </Border.Background>
-                                            <TextBlock Text="{Binding Glyph}" FontSize="20"
-                                                       Foreground="{DynamicResource AccentForegroundBrush}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <ui:SymbolIcon Symbol="{Binding IconSymbol}" FontSize="20"
+                                                           Foreground="{DynamicResource AccentForegroundBrush}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
 
                                         <ToggleButton Style="{StaticResource LabStarToggle}"
@@ -388,7 +389,8 @@
                 <Border x:Name="EmptyState" Visibility="Collapsed" Style="{StaticResource LabPanelCard}"
                         Padding="28" Margin="0,0,0,12">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="&#x1F50D;" FontSize="30" HorizontalAlignment="Center" Opacity="0.7"/>
+                        <ui:SymbolIcon Symbol="Search24" FontSize="30" HorizontalAlignment="Center" Opacity="0.65"
+                                       Foreground="{DynamicResource TextTertiaryBrush}"/>
                         <TextBlock Text="没有匹配的工具" FontSize="15" FontWeight="SemiBold" Margin="0,10,0,0"
                                    HorizontalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
                         <TextBlock Text="换个关键词，或把分类 / 常用筛选改回默认试试。" FontSize="12" Margin="0,6,0,0"
@@ -433,11 +435,21 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <Button Grid.Column="0" Content="&#x2190; 返回" Click="BackToList_Click"
-                            Style="{StaticResource LabGhostPill}" ToolTip="回到工具列表"/>
+                    <Button Grid.Column="0" Click="BackToList_Click"
+                            Style="{StaticResource LabGhostPill}" FocusVisualStyle="{x:Null}" ToolTip="回到工具列表">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ArrowLeft24" FontSize="13.5" VerticalAlignment="Center"/>
+                            <TextBlock Text="返回" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="14,0,10,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="DetailGlyph" FontSize="22" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <Border Width="34" Height="34" CornerRadius="10" Margin="0,0,10,0"
+                                Background="{DynamicResource AccentGlassMediumBrush}">
+                            <ui:SymbolIcon x:Name="DetailGlyph" Symbol="Wrench24" FontSize="18"
+                                           Foreground="{DynamicResource AccentBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
                         <TextBlock x:Name="DetailTitle" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextPrimaryBrush}"/>
                         <Border Style="{StaticResource LabTag}" Margin="12,0,0,0">

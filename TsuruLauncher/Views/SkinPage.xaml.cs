@@ -28,35 +28,6 @@ namespace TsuruLauncher.Views
                 if (e.NewValue is false) SkinEntry.CancelThumbQueue();
             };
 
-            // 脚下投影跟着皮肤一起淡入（没皮肤时不显示）
-            DataContextChanged += (_, __) =>
-            {
-                if (DataContext is not SkinViewModel vm) return;
-
-                vm.PropertyChanged += (s, e) =>
-                {
-                    switch (e.PropertyName)
-                    {
-                        case nameof(SkinViewModel.PreviewSkin):
-                            FadeShadow(vm.PreviewSkin != null);
-                            break;
-
-                        // ⚠ 文案变化也做淡入，不要"啪"一下换字
-                        case nameof(SkinViewModel.ChipText):
-                            PulseIn(ChipTextBlock);
-                            break;
-
-                        case nameof(SkinViewModel.ApplyStatus):
-                            PulseIn(ApplyStatusText);
-                            break;
-
-                        case nameof(SkinViewModel.SectionTitle):
-                            PulseIn(SectionTitleText);
-                            break;
-                    }
-                };
-            };
-
             Loaded += (_, __) =>
             {
                 StartFollowDiagnostic();

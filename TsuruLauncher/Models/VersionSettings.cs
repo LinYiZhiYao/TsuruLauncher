@@ -35,6 +35,22 @@ namespace TsuruLauncher.Models
         public bool DisableFileVerify { get; set; } = false;
         public bool DisableLaunchWrapper { get; set; } = false;
         public string PostExitCommand { get; set; } = "";
+
+        // 实例级窗口、更新渠道、Java/环境与启动 Hooks（对应美西螈实例设置全页签）
+        public string UpdateChannel { get; set; } = "release";
+        public bool CustomWindowSettings { get; set; } = false;
+        public int WindowWidth { get; set; } = 854;
+        public int WindowHeight { get; set; } = 480;
+        public bool Fullscreen { get; set; } = false;
+        public bool MaximizeWindow { get; set; } = false;
+        public bool UseCustomJava { get; set; } = false;
+        public bool UseCustomJvmArgs { get; set; } = false;
+        public bool UseCustomEnvVars { get; set; } = false;
+        public string CustomEnvVars { get; set; } = "";
+        public bool UseCustomHooks { get; set; } = false;
+        public bool UseCustomTimeout { get; set; } = false;
+        public int LaunchTimeoutSeconds { get; set; } = 60;
+        public string WrapperCommand { get; set; } = "";
     }
 
     public enum MemoryAllocation

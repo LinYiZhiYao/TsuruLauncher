@@ -161,17 +161,17 @@
                        Foreground="{DynamicResource TextPrimaryBrush}"/>
 
             <TextBlock Text="许可证" FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}"/>
-            <TextBlock Text="{Binding Resource.License}" FontSize="12.5" Margin="0,3,0,0" TextWrapping="Wrap"
+            <TextBlock Text="{Binding Resource.LicenseDisplay}" FontSize="12.5" Margin="0,3,0,0" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextPrimaryBrush}"/>
 
             <TextBlock Text="发布时间" FontSize="11.5" Margin="0,10,0,0"
                        Foreground="{DynamicResource TextTertiaryBrush}"/>
-            <TextBlock Text="{Binding Resource.DateCreated, StringFormat='yyyy-MM-dd'}" FontSize="12.5"
+            <TextBlock Text="{Binding Resource.DateCreatedDisplay}" FontSize="12.5"
                        Margin="0,3,0,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
 
             <TextBlock Text="更新时间" FontSize="11.5" Margin="0,10,0,0"
                        Foreground="{DynamicResource TextTertiaryBrush}"/>
-            <TextBlock Text="{Binding Resource.DateModified, StringFormat='yyyy-MM-dd'}" FontSize="12.5"
+            <TextBlock Text="{Binding Resource.DateModifiedDisplay}" FontSize="12.5"
                        Margin="0,3,0,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
         </StackPanel>
     </ScrollViewer>

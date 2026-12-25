@@ -20,8 +20,6 @@ namespace TsuruLauncher.Services.Network
 
         public static List<string> AvailableSources => Sources.Keys.ToList();
 
-        // Cache is keyed by source: switching the download source must not serve
-        // a manifest fetched from another mirror.
         private static readonly Dictionary<string, (List<DownloadableVersion> versions, DateTime fetched)> _cache = new();
         private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(30);
         private static readonly object _cacheLock = new();
@@ -36,13 +34,40 @@ namespace TsuruLauncher.Services.Network
                 }
             }
 
-            var versions = await TryFetchAsync(source);
+            // SWR 磁盘缓存：命中即毫秒返回；若超 TTL 则在后台静默刷新
+            string diskKey = $"version_manifest_{source.ToLowerInvariant()}";
+            if (DiskCacheService.TryReadJson<List<DownloadableVersion>>(
+                diskKey, CacheDuration, out var diskVersions, out bool isFresh) &&
+                diskVersions != null && diskVersions.Count > 0)
+            {
+                lock (_cacheLock)
+                {
+                    _cache[source] = (diskVersions, isFresh ? DateTime.Now : DateTime.Now - CacheDuration + TimeSpan.FromSeconds(15));
+                }
+
+                if (!isFresh)
+                {
+                    _ = Task.Run(() => FetchWithFallbackAsync(source, diskKey));
+                }
+                return diskVersions;
+            }
+
+            return await FetchWithFallbackAsync(source, diskKey).ConfigureAwait(false);
+        }
+
+        private async Task<List<DownloadableVersion>> FetchWithFallbackAsync(string source, string diskKey)
+        {
+            var versions = await TryFetchAsync(source, diskKey).ConfigureAwait(false);
             if (versions != null) return versions;
 
             foreach (var s in Sources.Keys.Where(k => k != source))
             {
-                versions = await TryFetchAsync(s);
-                if (versions != null) return versions;
+                versions = await TryFetchAsync(s, diskKey).ConfigureAwait(false);
+                if (versions != null)
+                {
+                    lock (_cacheLock) { _cache[source] = (versions, DateTime.Now); }
+                    return versions;
+                }
             }
 
             lock (_cacheLock)
@@ -52,13 +77,13 @@ namespace TsuruLauncher.Services.Network
             }
         }
 
-        private async Task<List<DownloadableVersion>?> TryFetchAsync(string sourceName)
+        private async Task<List<DownloadableVersion>?> TryFetchAsync(string sourceName, string diskKey)
         {
             if (!Sources.TryGetValue(sourceName, out var url)) return null;
 
             try
             {
-                var json = await HttpClientFactory.Client.GetStringAsync(url);
+                var json = await HttpClientFactory.Client.GetStringAsync(url).ConfigureAwait(false);
                 var jObject = JObject.Parse(json);
                 var versions = jObject["versions"]?.ToObject<List<DownloadableVersion>>();
 
@@ -68,6 +93,7 @@ namespace TsuruLauncher.Services.Network
                     {
                         _cache[sourceName] = (versions, DateTime.Now);
                     }
+                    DiskCacheService.WriteJson(diskKey, versions);
                     return versions;
                 }
             }

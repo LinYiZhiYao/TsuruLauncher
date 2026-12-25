@@ -251,7 +251,7 @@ namespace TsuruLauncher.ViewModels
                     if (detail.IconImage == null) detail.IconImage = project.IconImage;
                     _ = LoadIconAsync(detail);
 
-                    FillAuthorFallback(detail);
+                    FillAuthorFallback(detail, project.Author);
                     _ = LoadAuthorAvatarsAsync(detail);
                     _ = LoadGalleryImagesAsync(detail);
 
@@ -555,7 +555,7 @@ namespace TsuruLauncher.ViewModels
                     Label = o.Label,
                     Group = "platform",
                     Value = o.Value,
-                    RemoveCommand = new RelayCommand(() => o.IsSelected = false)
+                    RemoveCommand = new RelayCommand(() => { o.IsSelected = false; ApplyFilters(); })
                 });
 
             foreach (var o in GameVersionFilters.Where(o => o.IsSelected))
@@ -564,7 +564,7 @@ namespace TsuruLauncher.ViewModels
                     Label = o.Label,
                     Group = "gameVersion",
                     Value = o.Value,
-                    RemoveCommand = new RelayCommand(() => o.IsSelected = false)
+                    RemoveCommand = new RelayCommand(() => { o.IsSelected = false; ApplyFilters(); })
                 });
 
             foreach (var o in ChannelFilters.Where(o => o.IsSelected))
@@ -573,7 +573,7 @@ namespace TsuruLauncher.ViewModels
                     Label = o.Label,
                     Group = "channel",
                     Value = o.Value,
-                    RemoveCommand = new RelayCommand(() => o.IsSelected = false)
+                    RemoveCommand = new RelayCommand(() => { o.IsSelected = false; ApplyFilters(); })
                 });
 
             HasActiveFilters = ActiveFilterChips.Count > 0;
@@ -701,35 +701,58 @@ namespace TsuruLauncher.ViewModels
 
             string destDir = GetDestinationDirectory(targetDir);
             Directory.CreateDirectory(destDir);
-            string destPath = Path.Combine(destDir, Resource.SelectedVersion.FileName);
+            string safeFileName = Path.GetFileName(Resource.SelectedVersion.FileName);
+            if (string.IsNullOrWhiteSpace(safeFileName)) safeFileName = $"{Resource.Id}.jar";
+            string destPath = Path.Combine(destDir, safeFileName);
 
-            // Show notification
+            var selectedFile = Resource.SelectedVersion;
+            var currentResource = Resource;
             string where = pickResult.Target != null ? pickResult.Target.Id : "仅下载（未安装）";
-            mainVM?.NotificationService.ShowSuccess("下载任务", $"已加入下载任务：{Resource.Name} → {where}");
+            mainVM?.NotificationService.ShowSuccess("下载任务", $"已加入下载任务：{currentResource.Name} → {where}");
 
             // Show download progress button, hide download button
             ShowDownloadProgressButton = true;
-            Resource.IsDownloading = true;
-            Resource.DownloadStatus = "已加入下载队列";
+            currentResource.IsDownloading = true;
+            currentResource.DownloadStatus = "正在下载…";
 
-            // Enqueue to download manager (fire and forget, don't await on UI)
+            // Enqueue to download manager (fire and forget, reset IsDownloading cleanly on completion/error)
             _ = Task.Run(async () =>
             {
                 try
                 {
                     await _downloadManager.EnqueueGenericDownload(
-                        Resource.Name,
-                        Resource.SelectedVersion!.DownloadUrl,
+                        currentResource.Name,
+                        selectedFile.DownloadUrl,
                         destPath);
 
-                    if (pickResult.DownloadDependencies && Resource.SelectedVersion.Dependencies?.Count > 0)
+                    if (pickResult.DownloadDependencies && selectedFile.Dependencies?.Count > 0)
                     {
-                        await DownloadDependenciesAsync(targetDir);
+                        string? depGameVer = selectedFile.GameVersions?.FirstOrDefault() ?? TargetGameVersion;
+                        string? depLoader = selectedFile.Loaders?.FirstOrDefault();
+                        await DownloadDependenciesAsync(targetDir, selectedFile, depGameVer, depLoader);
                     }
+
+                    Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        currentResource.DownloadStatus = "下载完成";
+                        mainVM?.NotificationService.ShowSuccess("安装完成", $"{currentResource.Name} 已保存到 {where}");
+                    }));
                 }
                 catch (Exception ex)
                 {
                     Debug.WriteLine($"[ResourceDetail] Download error: {ex.Message}");
+                    Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        currentResource.DownloadStatus = $"下载失败：{ex.Message}";
+                        mainVM?.NotificationService.ShowError("下载失败", $"{currentResource.Name}：{ex.Message}");
+                    }));
+                }
+                finally
+                {
+                    Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        currentResource.IsDownloading = false;
+                    }));
                 }
             });
         }
@@ -743,22 +766,27 @@ namespace TsuruLauncher.ViewModels
             }
         }
 
-        private async Task DownloadDependenciesAsync(string targetDir)
+        private async Task DownloadDependenciesAsync(string targetDir, ModFile selectedFile, string? gameVersion, string? loader)
         {
-            if (Resource?.SelectedVersion?.Dependencies == null) return;
+            if (Resource == null || selectedFile.Dependencies == null) return;
 
-            foreach (var dep in Resource.SelectedVersion.Dependencies.Where(d => d.DependencyType == "required"))
+            foreach (var dep in selectedFile.Dependencies.Where(d => d.DependencyType == "required"))
             {
                 try
                 {
-                    var depVersions = await _source.GetVersionsAsync(dep.ProjectId, TargetGameVersion, null, Resource.Platform);
+                    if (string.IsNullOrWhiteSpace(dep.ProjectId)) continue;
+                    var depVersions = await _source.GetVersionsAsync(dep.ProjectId, gameVersion, loader, Resource.Platform);
+                    if (depVersions.Count == 0 && !string.IsNullOrWhiteSpace(loader))
+                        depVersions = await _source.GetVersionsAsync(dep.ProjectId, gameVersion, null, Resource.Platform);
                     var depFile = depVersions.FirstOrDefault();
 
-                    if (depFile != null)
+                    if (depFile != null && !string.IsNullOrWhiteSpace(depFile.DownloadUrl))
                     {
                         string modsDir = Path.Combine(targetDir, "mods");
                         Directory.CreateDirectory(modsDir);
-                        string depDest = Path.Combine(modsDir, depFile.FileName);
+                        string depName = Path.GetFileName(depFile.FileName);
+                        if (string.IsNullOrWhiteSpace(depName)) continue;
+                        string depDest = Path.Combine(modsDir, depName);
 
                         if (!File.Exists(depDest))
                         {
@@ -946,17 +974,21 @@ namespace TsuruLauncher.ViewModels
         /// 所以 <c>Author</c> 解析出来是空串 —— hero 上就只剩一个孤零零的 "by"。
         /// 团队名公开 API 拿不到（<c>/team/{id}</c> 是 404），退而取 Project Lead。
         /// </summary>
-        private static void FillAuthorFallback(ResourceDetail detail)
+        private static void FillAuthorFallback(ResourceDetail detail, string? fallbackAuthor = null)
         {
             if (!string.IsNullOrWhiteSpace(detail.Author)) return;
-            if (detail.Authors == null || detail.Authors.Count == 0) return;
-
-            var lead = detail.Authors.FirstOrDefault(a =>
-                           a.Role.Contains("Lead", StringComparison.OrdinalIgnoreCase))
-                       ?? detail.Authors.FirstOrDefault(a =>
-                           string.Equals(a.Role, "Owner", StringComparison.OrdinalIgnoreCase))
-                       ?? detail.Authors[0];
-            detail.Author = lead.Name;
+            if (detail.Authors != null && detail.Authors.Count > 0)
+            {
+                var lead = detail.Authors.FirstOrDefault(a =>
+                               a.Role.Contains("Lead", StringComparison.OrdinalIgnoreCase))
+                           ?? detail.Authors.FirstOrDefault(a =>
+                               string.Equals(a.Role, "Owner", StringComparison.OrdinalIgnoreCase))
+                           ?? detail.Authors[0];
+                detail.Author = lead.Name;
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(fallbackAuthor))
+                detail.Author = fallbackAuthor;
         }
 
         /// <summary>

@@ -552,11 +552,11 @@ namespace TsuruLauncher.Views
                 Padding = new Thickness(4)
             };
 
-            var open = new MenuItem { Header = "在浏览器中打开", Icon = Glyph("🌐") };
+            var open = new MenuItem { Header = "在浏览器中打开", Icon = FluentGlyph(Wpf.Ui.Controls.SymbolRegular.Globe24) };
             open.Click += (a, b) => vm.OpenInBrowserCommand.Execute(null);
             menu.Items.Add(open);
 
-            var copy = new MenuItem { Header = "复制下载链接", Icon = Glyph("🔗") };
+            var copy = new MenuItem { Header = "复制下载链接", Icon = FluentGlyph(Wpf.Ui.Controls.SymbolRegular.Link24) };
             copy.Click += (a, b) => vm.CopyDownloadLinkCommand.Execute(null);
             menu.Items.Add(copy);
 
@@ -566,7 +566,7 @@ namespace TsuruLauncher.Views
             {
                 Header = "举报项目",
                 Foreground = TryBrush("DangerBrush"),
-                Icon = Glyph("⚠"),
+                Icon = FluentGlyph(Wpf.Ui.Controls.SymbolRegular.Warning24, TryBrush("DangerBrush")),
                 IsEnabled = vm.CanReport
             };
             report.Click += (a, b) => vm.ReportProjectCommand.Execute(null);
@@ -575,8 +575,8 @@ namespace TsuruLauncher.Views
             menu.IsOpen = true;
         }
 
-        private static System.Windows.Controls.TextBlock Glyph(string s)
-            => new() { Text = s, FontSize = 13, Width = 18, TextAlignment = TextAlignment.Center };
+        private static Wpf.Ui.Controls.SymbolIcon FluentGlyph(Wpf.Ui.Controls.SymbolRegular sym, System.Windows.Media.Brush? fg = null)
+            => new() { Symbol = sym, FontSize = 14, Foreground = fg ?? TryBrush("TextSecondaryBrush") ?? System.Windows.Media.Brushes.Gray };
 
         private static System.Windows.Media.Brush? TryBrush(string key)
         {

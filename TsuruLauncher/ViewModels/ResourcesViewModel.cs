@@ -225,6 +225,20 @@ namespace TsuruLauncher.ViewModels
 
         public ObservableCollection<string> GameVersions { get; } = new() { "1.21", "1.20", "1.19", "1.18", "1.17", "1.16", "1.12" };
 
+        /// <summary>骨架屏占位集合（固定 6 项，避免绑到空集合导致加载期白屏）。</summary>
+        public int[] SkeletonPlaceholders { get; } = { 1, 2, 3, 4, 5, 6 };
+
+        [ObservableProperty]
+        private string _featuredErrorMessage = string.Empty;
+
+        public bool HasFeaturedError => !string.IsNullOrWhiteSpace(FeaturedErrorMessage) && !IsFeaturedLoading;
+
+        public string MirrorToggleText => _configService.Settings.PreferModrinthMirror ? "🌐 MCIM 镜像" : "🌐 官方源";
+
+        public string MirrorToggleToolTip => _configService.Settings.PreferModrinthMirror
+            ? "当前优先使用国内 MCIM 镜像（点击切换回 Modrinth 官方源）"
+            : "当前优先使用 Modrinth 官方源（点击一键切换国内 MCIM 镜像加速）";
+
         /// <summary>列表 / 网格 显示切换（对齐 Axolotl 的资源视图切换）。</summary>
         [ObservableProperty]
         private bool _isListView;
@@ -307,6 +321,34 @@ namespace TsuruLauncher.ViewModels
         public bool HasActiveFilters => !string.IsNullOrEmpty(SelectedTag) || SelectedGameVersion != null || SelectedEnvironment != "全部";
 
         [RelayCommand]
+        private void RefreshResources()
+        {
+            _source.ClearCache();
+            FeaturedErrorMessage = string.Empty;
+
+            if (IsFullPageView || HasSearchResults || IsSearchEmpty)
+            {
+                RunSearch(false);
+            }
+            else
+            {
+                _featuredLoadCts?.Cancel();
+                _featuredLoadCts = new CancellationTokenSource();
+                _ = LoadFeaturedContentAsync(_featuredLoadCts.Token);
+            }
+        }
+
+        [RelayCommand]
+        private void ToggleModrinthMirror()
+        {
+            _configService.Settings.PreferModrinthMirror = !_configService.Settings.PreferModrinthMirror;
+            _configService.SaveConfigDebounced();
+            OnPropertyChanged(nameof(MirrorToggleText));
+            OnPropertyChanged(nameof(MirrorToggleToolTip));
+            RefreshResources();
+        }
+
+        [RelayCommand]
         private void ToggleDisplayMode() => IsListView = !IsListView;
 
         [RelayCommand]
@@ -325,8 +367,18 @@ namespace TsuruLauncher.ViewModels
             SelectedGameVersion = null;
             SelectedEnvironment = "全部";
             ContentFilterText = string.Empty;
+            FeaturedErrorMessage = string.Empty;
 
-            if (IsFullPageView) RunSearch(true);
+            if (IsFullPageView || HasSearchResults || IsSearchEmpty)
+            {
+                RunSearch(true);
+            }
+            else
+            {
+                _featuredLoadCts?.Cancel();
+                _featuredLoadCts = new CancellationTokenSource();
+                _ = LoadFeaturedContentAsync(_featuredLoadCts.Token);
+            }
         }
 
         [RelayCommand]
@@ -399,6 +451,10 @@ namespace TsuruLauncher.ViewModels
 
         partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(ShowEmptyState));
 
+        partial void OnIsFeaturedLoadingChanged(bool value) => OnPropertyChanged(nameof(HasFeaturedError));
+
+        partial void OnFeaturedErrorMessageChanged(string value) => OnPropertyChanged(nameof(HasFeaturedError));
+
         partial void OnSelectedTagChanged(string? value) => OnPropertyChanged(nameof(HasActiveFilters));
 
         partial void OnSelectedGameVersionChanged(string? value) => OnPropertyChanged(nameof(HasActiveFilters));
@@ -407,20 +463,25 @@ namespace TsuruLauncher.ViewModels
         {
             OnPropertyChanged(nameof(HasActiveFilters));
             SearchRowsView?.Refresh();
+            TrendingRowsView?.Refresh();
+            NewestRowsView?.Refresh();
+
+            if (IsFullPageView || HasSearchResults || IsSearchEmpty)
+            {
+                RunSearch(true);
+            }
+            else
+            {
+                _featuredLoadCts?.Cancel();
+                _featuredLoadCts = new CancellationTokenSource();
+                _ = LoadFeaturedContentAsync(_featuredLoadCts.Token);
+            }
         }
 
         partial void OnContentFilterTextChanged(string value) => RebuildFilteredSubCategories();
 
-        /// <summary>搜索词 + 右栏子类别标签（详情级过滤走全文检索）。</summary>
-        private string EffectiveQuery
-        {
-            get
-            {
-                var query = (SearchQuery ?? string.Empty).Trim();
-                if (string.IsNullOrEmpty(SelectedTag)) return query;
-                return string.IsNullOrEmpty(query) ? SelectedTag! : query + " " + SelectedTag;
-            }
-        }
+        /// <summary>纯文本搜索词（子类别标签已改为走 Modrinth categories facet，不再把中文词硬塞进英文 query）。</summary>
+        private string EffectiveQuery => (SearchQuery ?? string.Empty).Trim();
 
         /// <summary>统一的搜索入口（翻页 / 换排序 / 换数量都从这里走）。</summary>
         private void RunSearch(bool resetPage)
@@ -545,17 +606,29 @@ namespace TsuruLauncher.ViewModels
             var platform = index == 1 ? Models.Ecosystem.ProjectPlatform.CurseForge : Models.Ecosystem.ProjectPlatform.Modrinth;
             _source.Platform = platform;
             IsCurseForgeActive = platform == Models.Ecosystem.ProjectPlatform.CurseForge;
+            FeaturedErrorMessage = string.Empty;
 
-            if (IsCurseForgeActive && !CurseForgeService.IsConfigured)
-                SourceNotice = "CurseForge 需要 API Key：设置 → 下载 → CurseForge API Key（console.curseforge.com 免费申请）";
-            else
-                SourceNotice = "当前内容源：" + ContentSourceService.DisplayName(platform);
+            UpdateSourceNotice();
 
             _featuredLoadCts?.Cancel();
             _featuredLoadCts = new CancellationTokenSource();
             _ = LoadFeaturedContentAsync(_featuredLoadCts.Token);
 
             if (IsFullPageView) RunSearch(true);
+        }
+
+        private void UpdateSourceNotice()
+        {
+            if (IsCurseForgeActive)
+            {
+                SourceNotice = CurseForgeService.IsConfigured
+                    ? "当前内容源：CurseForge"
+                    : "CurseForge 需要 API Key：设置 → 下载 → CurseForge API Key（console.curseforge.com 免费申请）";
+            }
+            else
+            {
+                SourceNotice = $"当前内容源：Modrinth（{_source.ActiveEndpointLabel}）";
+            }
         }
 
         [ObservableProperty]
@@ -599,9 +672,9 @@ namespace TsuruLauncher.ViewModels
         /// </summary>
         public double GridTargetItemWidth => SelectedCategory switch
         {
-            "mod" => 128,
+            "mod" => 172,
             "modpack" => 214,
-            _ => 158,
+            _ => 172,
         };
 
         /// <summary>分类切换时刷新目标宽度（列数随之变化）。</summary>
@@ -646,6 +719,7 @@ namespace TsuruLauncher.ViewModels
             NewestRowsView.Filter = o => o is ResourceRowItem row && MatchesEnvironment(row);
 
             RebuildFilteredSubCategories();
+            UpdateSourceNotice();
 
             IsFeaturedLoading = true;
             _ = LoadInitialAsync();
@@ -653,20 +727,22 @@ namespace TsuruLauncher.ViewModels
 
         private async Task LoadInitialAsync()
         {
-            await Task.Delay(100).ConfigureAwait(false);
+            await Task.Delay(80).ConfigureAwait(false);
 
-            // Try preloaded data first (don't wait, just check)
-            if (PreloadService.IsPreloaded && PreloadService.CachedTrendingMods.Count > 0)
+            // 优先使用预加载缓存（含 SWR 磁盘缓存预热）
+            if (PreloadService.CachedTrendingMods.Count > 0)
             {
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
                     SetFeatured(PreloadService.CachedTrendingMods, PreloadService.CachedNewestMods);
+                    FeaturedErrorMessage = string.Empty;
+                    UpdateSourceNotice();
                     IsFeaturedLoading = false;
                 });
                 return;
             }
 
-            // Load from API directly
+            // 直接走 API（自动带官方 / MCIM 镜像回退）
             _featuredLoadCts?.Cancel();
             _featuredLoadCts = new CancellationTokenSource();
             try { await LoadFeaturedContentAsync(_featuredLoadCts.Token); }
@@ -675,13 +751,19 @@ namespace TsuruLauncher.ViewModels
 
         private async Task LoadFeaturedContentAsync(CancellationToken ct = default)
         {
-            IsFeaturedLoading = true;
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                FeaturedErrorMessage = string.Empty;
+                IsFeaturedLoading = true;
+            });
+
             try
             {
                 ct.ThrowIfCancellationRequested();
 
-                var trendingTask = _source.GetTrendingAsync(6, SelectedCategory, SelectedGameVersion);
-                var newestTask = _source.GetNewestAsync(6, SelectedCategory, SelectedGameVersion);
+                string? env = SelectedEnvironment == "全部" ? null : SelectedEnvironment;
+                var trendingTask = _source.GetTrendingAsync(6, SelectedCategory, SelectedGameVersion, env, ct);
+                var newestTask = _source.GetNewestAsync(6, SelectedCategory, SelectedGameVersion, env, ct);
 
                 await Task.WhenAll(trendingTask, newestTask).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
@@ -691,30 +773,56 @@ namespace TsuruLauncher.ViewModels
 
                 if (trending.Count == 0 && newest.Count == 0)
                 {
-                    await Application.Current.Dispatcher.InvokeAsync(() => IsFeaturedLoading = false);
+                    string err = IsCurseForgeActive && !CurseForgeService.IsConfigured
+                        ? "CurseForge 尚未配置 API Key，请前往「设置 → 下载」填写或切回 Modrinth。"
+                        : (!string.IsNullOrWhiteSpace(_source.LastError)
+                            ? _source.LastError!
+                            : "当前筛选条件下暂无资源，可尝试清除筛选或切换国内镜像重试。");
+
+                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    {
+                        SetFeatured(Array.Empty<ModProject>(), Array.Empty<ModProject>());
+                        FeaturedErrorMessage = err;
+                        UpdateSourceNotice();
+                        IsFeaturedLoading = false;
+                    });
                     return;
                 }
 
                 var allProjects = trending.Concat(newest).ToList();
 
-                var imageTask = PreloadImagesAsync(allProjects, ct);
-
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
                     SetFeatured(trending, newest);
+                    FeaturedErrorMessage = string.Empty;
+                    UpdateSourceNotice();
                     IsFeaturedLoading = false;
                 });
 
-                await imageTask;
+                await PreloadImagesAsync(allProjects, ct);
             }
             catch (OperationCanceledException)
             {
-                // A newer load superseded us — make sure the spinner never stays on
-                await Application.Current.Dispatcher.InvokeAsync(() => IsFeaturedLoading = false);
+                // 被更新一次请求抢占，静默结束
             }
-            catch
+            catch (CurseForgeException cfEx)
             {
-                await Application.Current.Dispatcher.InvokeAsync(() => IsFeaturedLoading = false);
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    SetFeatured(Array.Empty<ModProject>(), Array.Empty<ModProject>());
+                    FeaturedErrorMessage = cfEx.Message;
+                    SourceNotice = cfEx.Message;
+                    IsFeaturedLoading = false;
+                });
+            }
+            catch (Exception ex)
+            {
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    SetFeatured(Array.Empty<ModProject>(), Array.Empty<ModProject>());
+                    FeaturedErrorMessage = $"加载资源失败：{ex.Message}";
+                    IsFeaturedLoading = false;
+                });
             }
         }
 
@@ -734,9 +842,11 @@ namespace TsuruLauncher.ViewModels
                             {
                                 mod.IconImage = img;
                                 foreach (var row in SearchRows)
-                                {
                                     if (ReferenceEquals(row.Project, mod)) row.NotifyIconChanged();
-                                }
+                                foreach (var row in TrendingRows)
+                                    if (ReferenceEquals(row.Project, mod)) row.NotifyIconChanged();
+                                foreach (var row in NewestRows)
+                                    if (ReferenceEquals(row.Project, mod)) row.NotifyIconChanged();
                             });
                         }
                     }
@@ -784,8 +894,10 @@ namespace TsuruLauncher.ViewModels
             }
 
             HasSearchResults = false;
+            IsSearchEmpty = false;
             _featuredLoadCts?.Cancel();
-            _ = LoadFeaturedContentAsync();
+            _featuredLoadCts = new CancellationTokenSource();
+            _ = LoadFeaturedContentAsync(_featuredLoadCts.Token);
         }
 
         [RelayCommand]
@@ -802,9 +914,11 @@ namespace TsuruLauncher.ViewModels
 
             SearchQuery = string.Empty;
             HasSearchResults = false;
+            IsSearchEmpty = false;
             ExitFullPageView();
             _featuredLoadCts?.Cancel();
-            _ = LoadFeaturedContentAsync();
+            _featuredLoadCts = new CancellationTokenSource();
+            _ = LoadFeaturedContentAsync(_featuredLoadCts.Token);
         }
 
         [RelayCommand]
@@ -842,8 +956,10 @@ namespace TsuruLauncher.ViewModels
                 var query = EffectiveQuery;
                 int pageSize = Math.Max(1, PageSize);
                 int offset = (Math.Max(1, CurrentPage) - 1) * pageSize;
+                string? env = SelectedEnvironment == "全部" ? null : SelectedEnvironment;
 
-                var results = await _source.SearchProjectsAsync(query, pageSize, SortKey, SelectedCategory, offset, SelectedGameVersion).ConfigureAwait(false);
+                var results = await _source.SearchProjectsAsync(
+                    query, pageSize, SortKey, SelectedCategory, offset, SelectedGameVersion, SelectedTag, env, ct).ConfigureAwait(false);
 
                 ct.ThrowIfCancellationRequested();
 
@@ -862,14 +978,16 @@ namespace TsuruLauncher.ViewModels
                         await Application.Current.Dispatcher.InvokeAsync(() =>
                         {
                             IsSearchEmpty = true;
+                            if (!string.IsNullOrWhiteSpace(_source.LastError))
+                                FeaturedErrorMessage = _source.LastError!;
+                            UpdateSourceNotice();
                             RebuildPager();
                         });
                     }
                     return;
                 }
 
-                await PreloadImagesAsync(results, ct);
-
+                // 先把搜索结果推给 UI，缩略图并行补齐（无需卡住全部图下完才渲染卡片）
                 if (Application.Current?.Dispatcher != null)
                 {
                     await Application.Current.Dispatcher.InvokeAsync(() =>
@@ -879,10 +997,14 @@ namespace TsuruLauncher.ViewModels
                             SearchResults.Add(item);
                             SearchRows.Add(new ResourceRowItem(item));
                         }
+                        FeaturedErrorMessage = string.Empty;
+                        UpdateSourceNotice();
                         HasSearchResults = true;
                         RebuildPager();
                     });
                 }
+
+                await PreloadImagesAsync(results, ct);
             }
             catch (OperationCanceledException) { }
             catch (System.Exception ex)
@@ -948,7 +1070,9 @@ namespace TsuruLauncher.ViewModels
                 int pageSize = Math.Max(1, PageSize);
                 int offset = (Math.Max(1, CurrentPage) - 1) * pageSize + SearchResults.Count;
                 var query = EffectiveQuery;
-                var results = await _source.SearchProjectsAsync(query, pageSize, SortKey, SelectedCategory, offset, SelectedGameVersion).ConfigureAwait(false);
+                string? env = SelectedEnvironment == "全部" ? null : SelectedEnvironment;
+                var results = await _source.SearchProjectsAsync(
+                    query, pageSize, SortKey, SelectedCategory, offset, SelectedGameVersion, SelectedTag, env).ConfigureAwait(false);
 
                 var imageTask = PreloadImagesAsync(results, CancellationToken.None);
 

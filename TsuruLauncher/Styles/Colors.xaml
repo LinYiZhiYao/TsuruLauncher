@@ -79,9 +79,13 @@
     <SolidColorBrush x:Key="LiquidTopSheenBrush" Color="#33FFFFFF"/>
     <SolidColorBrush x:Key="LiquidPillBrush" Color="#D01A222E"/>
     <SolidColorBrush x:Key="LiquidAmbientBrush" Color="#1055C244"/>
-    <SolidColorBrush x:Key="LiquidAccentBrush" Color="#55C244"/>
-    <SolidColorBrush x:Key="LiquidAccentHoverBrush" Color="#6FD35C"/>
-    <SolidColorBrush x:Key="LiquidNavPillBrush" Color="#2E55C244"/>
+    <SolidColorBrush x:Key="LiquidAccentBrush" Color="#10A370"/>
+    <SolidColorBrush x:Key="LiquidAccentHoverBrush" Color="#14B57E"/>
+    <SolidColorBrush x:Key="LiquidAccentPressedBrush" Color="#0C875C"/>
+    <SolidColorBrush x:Key="LiquidButtonRimBrush" Color="#58FFFFFF"/>
+    <SolidColorBrush x:Key="LiquidAccentOuterBorderBrush" Color="#0A7A54"/>
+    <Color x:Key="LiquidAccentShadowColor">#10A370</Color>
+    <SolidColorBrush x:Key="LiquidNavPillBrush" Color="#2610B981"/>
     <SolidColorBrush x:Key="LiquidPillBorderBrush" Color="#40FFFFFF"/>
     <SolidColorBrush x:Key="GlassBorderSolidBrush" Color="#28FFFFFF"/>
     <SolidColorBrush x:Key="SliderThumbBrush" Color="#FFFFFF"/>

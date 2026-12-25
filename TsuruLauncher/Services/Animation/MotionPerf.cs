@@ -20,6 +20,12 @@ namespace TsuruLauncher.Services.Animation
     /// </summary>
     public static class MotionPerf
     {
+        /// <summary>高频动效/滚轮日志默认静默，仅在 TSURU_PERF=1 / TSURU_MOTION_DBG=1 / TSURU_FRAME_DBG=1 时输出，避免 UI 线程频繁拼串与磁盘锁竞争。</summary>
+        public static readonly bool VerboseLogging =
+            string.Equals(Environment.GetEnvironmentVariable("TSURU_PERF"), "1", StringComparison.Ordinal) ||
+            string.Equals(Environment.GetEnvironmentVariable("TSURU_MOTION_DBG"), "1", StringComparison.Ordinal) ||
+            string.Equals(Environment.GetEnvironmentVariable("TSURU_FRAME_DBG"), "1", StringComparison.Ordinal);
+
         /// <summary>单次点击的同步阻塞预算（ms）。</summary>
         public const double BudgetMs = 3.0;
 
@@ -35,9 +41,10 @@ namespace TsuruLauncher.Services.Animation
         /// <summary>用法：<c>using (MotionPerf.Measure("page-enter")) { ... }</c>，离开作用域时写日志。</summary>
         public static IDisposable Measure(string action, string? detail = null) => new Scope(action, detail);
 
-        /// <summary>直接记一笔已知耗时。</summary>
+        /// <summary>直接记一笔已知耗时（常规使用仅在超预算或开启 VerboseLogging 时落盘）。</summary>
         public static void Note(string action, double ms, string? detail = null)
         {
+            if (!VerboseLogging && ms <= BudgetMs * 2.5) return;
             try
             {
                 string over = ms > BudgetMs ? $" OVER-BUDGET(+{ms - BudgetMs:0.00}ms)" : string.Empty;
@@ -50,6 +57,7 @@ namespace TsuruLauncher.Services.Animation
         /// <summary>只记「跳过了动画」这类不需要耗时的事件。</summary>
         public static void NoteSkip(string action, string reason)
         {
+            if (!VerboseLogging) return;
             try { Logger.LogInfo($"[MotionPerf] {action} skipped sync=0.00ms budget={BudgetMs:0}ms reason={reason}"); }
             catch { }
         }
@@ -69,6 +77,7 @@ namespace TsuruLauncher.Services.Animation
                     _cacheAttachCount++;
                     _cacheDevicePixels += (long)devicePixels;
                 }
+                if (!VerboseLogging) return;
                 Logger.LogInfo(
                     $"[MotionPerf] cache-{(attached ? "on" : "off")} {element} " +
                     $"px={(long)devicePixels} attached={_cacheAttachCount} skipped={_cacheSkipCount} " +
@@ -83,6 +92,7 @@ namespace TsuruLauncher.Services.Animation
             try
             {
                 _cacheSkipCount++;
+                if (!VerboseLogging) return;
                 Logger.LogInfo(
                     $"[MotionPerf] cache-skip {element} px={(long)devicePixels} limit={(long)limit} " +
                     $"skipped={_cacheSkipCount}");

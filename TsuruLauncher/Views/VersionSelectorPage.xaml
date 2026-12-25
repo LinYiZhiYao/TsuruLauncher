@@ -1,41 +1,170 @@
 <Page x:Class="TsuruLauncher.Views.VersionSelectorPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:anim="clr-namespace:TsuruLauncher.Services.Animation"
-        xmlns:motion="clr-namespace:TsuruLauncher.Services.Animation"
-      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
-      xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+      xmlns:seg="clr-namespace:TsuruLauncher.Controls"
+      xmlns:motion="clr-namespace:TsuruLauncher.Services.Animation"
+      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+      xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-      Title="Version Selector">
+      mc:Ignorable="d"
+      Title="版本选择">
 
-    <!-- 与 VersionSettingsPage 同一套做法：页面直接铺在内容区上 —— 页内不再套卡片、
-         不再有独立的「应用栏」、不再自己播进场 Storyboard（外壳 PlayPageEnter 已经在做，
-         页面再挂一份只会和外层抢同一个 RenderTransform，而且没有归位兜底）。
-         原来这里是 Border(iOS26.ContentLayer + RadiusCard + 40px 黑色投影) + 60px 标题条，
-         标题条还用了 Rect="0,0,10000,60" 的圆角 Clip —— 几何右边界在 x=10000 之外，
-         所以只有左边两个角倒角、右边是直边（就是「左边圆角右边直角」）。 -->
-    <Grid Margin="20,20,20,16">
+    <Page.Resources>
+        <Style x:Key="FilterPillBtn" TargetType="RadioButton">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid Background="Transparent">
+                            <Border x:Name="HoverBg" CornerRadius="14" Opacity="0" IsHitTestVisible="False"
+                                    Background="{DynamicResource GlassHoverBrush}"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverBg" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.14"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverBg" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SearchBoxClean" TargetType="TextBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center"
+                                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+
+    <!-- 美西螈 × iOS 26 液态玻璃版本选择页 -->
+    <Grid Margin="22,20,22,16">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- 页头：标题 + 文件夹面板开关。没有底色条，所以不存在圆角对不齐的问题。 -->
+        <!-- 顶栏：标题 + 实例数 + 快捷操作 -->
         <Grid Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="{DynamicResource VersionSelector_Title}" FontSize="24" FontWeight="Bold"
-                       Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-            
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <TextBlock Text="{DynamicResource VersionSelector_Title}" FontSize="22" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock x:Name="VersionSummaryText" Text="正在扫描当前目录…" FontSize="12" Margin="0,4,0,0"
+                           Foreground="{DynamicResource TextTertiaryBrush}"/>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Click="Refresh_Click" Height="34" Padding="12,0" Margin="0,0,8,0"
+                        Style="{StaticResource iOS26.SecondaryButton}" FocusVisualStyle="{x:Null}" ToolTip="重新扫描版本列表">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock Text="刷新" FontSize="12.5" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button Click="CreateNewInstance_Click" Height="34" Padding="15,0"
+                        Style="{StaticResource iOS26.CapsuleButtonBrand}" FocusVisualStyle="{x:Null}">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="Add24" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock Text="新建实例" FontSize="12.5" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
         </Grid>
 
-        <!-- Main Content：文件夹列表已经搬到右侧信息栏，这里只剩版本列表（吃满整宽） -->
-        <Grid Grid.Row="1">
+        <!-- 第二行：分段筛选胶囊 + 液态玻璃搜索框 -->
+        <Grid Grid.Row="1" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
 
-            
+            <Border Grid.Column="0" CornerRadius="16" Padding="3"
+                    Background="{DynamicResource Surface4Brush}"
+                    BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
+                <Grid x:Name="CategoryFilterGroup"
+                      seg:SegmentedIndicator.Host="True"
+                      seg:SegmentedIndicator.Indicator="{Binding ElementName=CategoryFilterPill}">
+                    <Canvas IsHitTestVisible="False">
+                        <Border x:Name="CategoryFilterPill" CornerRadius="14" Opacity="0"
+                                Background="{DynamicResource LiquidAccentBrush}"/>
+                    </Canvas>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="FilterAll" Content="全部" Tag="all" GroupName="VerFilter" IsChecked="True"
+                                     Style="{StaticResource FilterPillBtn}" Click="FilterPill_Click"/>
+                        <RadioButton x:Name="FilterModdable" Content="可装 Mod" Tag="moddable" GroupName="VerFilter"
+                                     Style="{StaticResource FilterPillBtn}" Click="FilterPill_Click"/>
+                        <RadioButton x:Name="FilterVanilla" Content="常规版本" Tag="vanilla" GroupName="VerFilter"
+                                     Style="{StaticResource FilterPillBtn}" Click="FilterPill_Click"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
 
-            <!-- Version List -->
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel x:Name="VersionsPanel" Margin="0,0,10,0"/>
-            </ScrollViewer>
+            <Border Grid.Column="2" Width="230" Height="36" CornerRadius="12" Padding="12,0"
+                    Background="{DynamicResource Surface3Brush}"
+                    BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <ui:SymbolIcon Grid.Column="0" Symbol="Search24" FontSize="14" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextTertiaryBrush}"/>
+                    <Grid Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <TextBox x:Name="SearchBox" Style="{StaticResource SearchBoxClean}"
+                                 TextChanged="SearchBox_TextChanged"/>
+                        <TextBlock x:Name="SearchHint" Text="搜索版本名 / 加载器…" FontSize="12.5"
+                                   VerticalAlignment="Center" IsHitTestVisible="False"
+                                   Foreground="{DynamicResource TextDimBrush}"/>
+                    </Grid>
+                </Grid>
+            </Border>
         </Grid>
+
+        <!-- 版本卡片列表 -->
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="VersionsPanel" Margin="0,0,6,12"/>
+        </ScrollViewer>
     </Grid>
 </Page>

@@ -118,7 +118,7 @@
 
     <!-- ========== BUTTON STYLES (iOS 26 Liquid Glass) ========== -->
 
-    <!-- Hero Button：液态品牌渐变 + 顶部镜面光带 + 物理弹簧按压回弹 -->
+    <!-- Hero Button：2026 现代高定缎面 + 1px 顶部发丝高光边 + 镜面追光 + 弹簧按压 -->
     <Style x:Key="HeroButtonStyle" TargetType="Button">
         <Setter Property="Height" Value="72"/>
         <Setter Property="FontSize" Value="19"/>
@@ -126,6 +126,7 @@
         <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}"/>
         <Setter Property="Background" Value="{DynamicResource LiquidAccentBrush}"/>
         <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -134,14 +135,25 @@
                         <Grid.RenderTransform>
                             <ScaleTransform x:Name="ButtonScale"/>
                         </Grid.RenderTransform>
+                        <Border x:Name="ShadowBd" CornerRadius="{StaticResource RadiusXLarge}"
+                                Background="{TemplateBinding Background}" Opacity="0.34" IsHitTestVisible="False">
+                            <Border.Effect>
+                                <DropShadowEffect Color="{DynamicResource LiquidAccentShadowColor}"
+                                                  BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.72"/>
+                            </Border.Effect>
+                        </Border>
                         <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1"
-                                CornerRadius="{StaticResource RadiusXLarge}" ClipToBounds="True">
+                                BorderBrush="{DynamicResource LiquidAccentOuterBorderBrush}" BorderThickness="1"
+                                CornerRadius="{StaticResource RadiusXLarge}" ClipToBounds="True"
+                                motion:LiquidGlassAssist.EnableSpecular="True"
+                                motion:LiquidGlassAssist.SpecularIntensity="0.42"
+                                motion:LiquidGlassAssist.SpecularRadius="140">
                             <Grid>
-                                <Border VerticalAlignment="Top" Height="28" CornerRadius="20,20,0,0"
-                                        Background="{DynamicResource LiquidTopSheenBrush}" Opacity="0.45" IsHitTestVisible="False"/>
                                 <Border x:Name="HoverOverlay" CornerRadius="{StaticResource RadiusXLarge}"
                                         Background="{DynamicResource LiquidAccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
+                                <!-- 1px 内层顶部发丝高光边（无塑料厚白光带） -->
+                                <Border CornerRadius="21" BorderThickness="1"
+                                        BorderBrush="{DynamicResource LiquidButtonRimBrush}" IsHitTestVisible="False"/>
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
                         </Border>
@@ -1062,7 +1074,7 @@
          theme picker re-colours these controls; no literal colours.
          ============================================================ -->
 
-    <!-- Primary action: iOS 26 Liquid Glass accent capsule with top specular sheen -->
+    <!-- Primary action: 2026 Apple × Linear 高定缎面胶囊 + 1px 发丝高光边 + 柔和追光 -->
     <Style x:Key="iOS26.CapsuleButtonBrand" TargetType="Button">
         <Setter Property="Height" Value="38"/>
         <Setter Property="Padding" Value="18,0"/>
@@ -1071,25 +1083,37 @@
         <Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}"/>
         <Setter Property="Background" Value="{DynamicResource LiquidAccentBrush}"/>
         <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
+                        <Border x:Name="ShadowBd" CornerRadius="19"
+                                Background="{TemplateBinding Background}" Opacity="0.24" IsHitTestVisible="False">
+                            <Border.Effect>
+                                <DropShadowEffect Color="{DynamicResource LiquidAccentShadowColor}"
+                                                  BlurRadius="12" ShadowDepth="2.5" Direction="270" Opacity="0.68"/>
+                            </Border.Effect>
+                        </Border>
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
-                                BorderBrush="{DynamicResource LiquidPillBorderBrush}"
+                                BorderBrush="{DynamicResource LiquidAccentOuterBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="19"
-                                ClipToBounds="True">
+                                ClipToBounds="True"
+                                motion:LiquidGlassAssist.EnableSpecular="True"
+                                motion:LiquidGlassAssist.SpecularIntensity="0.42"
+                                motion:LiquidGlassAssist.SpecularRadius="110">
                             <Grid>
-                                <Border VerticalAlignment="Top" Height="16" CornerRadius="18,18,0,0"
-                                        Background="{DynamicResource LiquidTopSheenBrush}" Opacity="0.45" IsHitTestVisible="False"/>
-                                <Border x:Name="HoverBd" CornerRadius="19"
+                                <Border x:Name="HoverBd" CornerRadius="18"
                                         Background="{DynamicResource LiquidAccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
-                                <Border x:Name="PressBd" CornerRadius="19"
-                                        Background="{DynamicResource AccentDimBrush}" Opacity="0" IsHitTestVisible="False"/>
+                                <Border x:Name="PressBd" CornerRadius="18"
+                                        Background="{DynamicResource LiquidAccentPressedBrush}" Opacity="0" IsHitTestVisible="False"/>
+                                <!-- 1px 顶部发丝高光内描边（极简精致，零厚重塑料反光条） -->
+                                <Border CornerRadius="18" BorderThickness="1"
+                                        BorderBrush="{DynamicResource LiquidButtonRimBrush}" IsHitTestVisible="False"/>
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
                         </Border>
@@ -1138,7 +1162,7 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
-        <Setter Property="motion:MotionAssist.PressScale" Value="0.955"/>
+        <Setter Property="motion:MotionAssist.PressScale" Value="0.97"/>
         <Setter Property="motion:MotionAssist.PressScaleMs" Value="110"/>
         <Setter Property="motion:MotionAssist.PressScaleEase" Value="EaseOut"/>
     </Style>

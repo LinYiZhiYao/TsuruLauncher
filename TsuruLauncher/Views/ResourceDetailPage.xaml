@@ -168,17 +168,22 @@
                             </Grid.RenderTransform>
                             <Border x:Name="bd" Background="{TemplateBinding Background}"
                                     CornerRadius="{StaticResource RadiusPill}"
-                                    BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1"/>
-                            <Border CornerRadius="16,16,8,8" Height="14" VerticalAlignment="Top" Margin="2,1,2,0"
-                                    Background="{DynamicResource LiquidTopSheenBrush}" Opacity="0.5" IsHitTestVisible="False"/>
-
-                            <Border x:Name="HoverBd" Background="{DynamicResource LiquidAccentHoverBrush}"
-                                    CornerRadius="{StaticResource RadiusPill}" Opacity="0" IsHitTestVisible="False"/>
-                            <Border x:Name="DisabledBd" Background="{DynamicResource GlassStrongBrush}"
-                                    CornerRadius="{StaticResource RadiusPill}" Opacity="0" IsHitTestVisible="False"/>
-
-                            <ContentPresenter x:Name="Content" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              Margin="{TemplateBinding Padding}"/>
+                                    BorderBrush="{DynamicResource LiquidAccentOuterBorderBrush}" BorderThickness="1"
+                                    ClipToBounds="True"
+                                    motion:LiquidGlassAssist.EnableSpecular="True"
+                                    motion:LiquidGlassAssist.SpecularIntensity="0.42"
+                                    motion:LiquidGlassAssist.SpecularRadius="110">
+                                <Grid>
+                                    <Border x:Name="HoverBd" Background="{DynamicResource LiquidAccentHoverBrush}"
+                                            CornerRadius="{StaticResource RadiusPill}" Opacity="0" IsHitTestVisible="False"/>
+                                    <Border x:Name="DisabledBd" Background="{DynamicResource GlassStrongBrush}"
+                                            CornerRadius="{StaticResource RadiusPill}" Opacity="0" IsHitTestVisible="False"/>
+                                    <Border CornerRadius="17" BorderThickness="1"
+                                            BorderBrush="{DynamicResource LiquidButtonRimBrush}" IsHitTestVisible="False"/>
+                                    <ContentPresenter x:Name="Content" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Margin="{TemplateBinding Padding}"/>
+                                </Grid>
+                            </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -339,7 +344,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Border x:Name="Bd" CornerRadius="10" Background="{DynamicResource AccentBrush}"
+                            <Border x:Name="Bd" CornerRadius="10" Background="{DynamicResource LiquidAccentBrush}"
+                                    BorderBrush="{DynamicResource LiquidAccentOuterBorderBrush}" BorderThickness="1"
                                     RenderTransformOrigin="0.5,0.5">
                                 <Border.RenderTransform>
                                     <ScaleTransform x:Name="bdScale" ScaleX="1" ScaleY="1"/>
@@ -347,7 +353,9 @@
                             </Border>
 
                             <Border x:Name="HoverBd" CornerRadius="10"
-                                    Background="{DynamicResource AccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
+                                    Background="{DynamicResource LiquidAccentHoverBrush}" Opacity="0" IsHitTestVisible="False"/>
+                            <Border CornerRadius="9" Margin="1" BorderThickness="1"
+                                    BorderBrush="{DynamicResource LiquidButtonRimBrush}" IsHitTestVisible="False"/>
                             <Border x:Name="DisabledBd" CornerRadius="10"
                                     Background="{DynamicResource GlassStrongBrush}" Opacity="0" IsHitTestVisible="False"/>
 
@@ -494,8 +502,8 @@
                 <Grid Margin="0,0,0,24">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Style="{StaticResource SecondaryButton}" Width="36" Height="36" Padding="0"
-                                Click="Back_Click" ToolTip="返回">
-                            <TextBlock Text="←" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                Click="Back_Click" FocusVisualStyle="{x:Null}" ToolTip="返回">
+                            <ui:SymbolIcon Symbol="ArrowLeft24" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Button>
                         <TextBlock Text="资源详情" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"
                                    Margin="14,0,0,0" VerticalAlignment="Center"/>
@@ -561,7 +569,8 @@
 
                     <!-- HERO SECTION -->
                     <Border Grid.Row="0" Background="{DynamicResource Surface4Brush}" CornerRadius="{StaticResource RadiusLarge}" Padding="30,26"
-                            BorderBrush="{DynamicResource GlassLightBrush}" BorderThickness="1" Margin="0,0,0,16">
+                            BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1" Margin="0,0,0,16"
+                            anim:LiquidGlassAssist.EnableSpecular="True" anim:LiquidGlassAssist.SpecularIntensity="0.55" anim:LiquidGlassAssist.SpecularRadius="220">
 
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -602,7 +611,7 @@
                                     </StackPanel>
                                     <TextBlock Text="{Binding Resource.Summary}" FontSize="12.5"
                                                Foreground="{DynamicResource TextSecondaryBrush}" MaxWidth="380" TextWrapping="Wrap"
-                                               TextTrimming="CharacterEllipsis" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                               TextTrimming="CharacterEllipsis" Margin="0,8,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </StackPanel>
 
@@ -612,7 +621,7 @@
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                     <Border Style="{StaticResource StatCard}" Margin="0,0,8,0">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="⬇️" FontSize="16" VerticalAlignment="Center"/>
+                                            <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="17" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                             <StackPanel Margin="8,0,0,0">
                                                 <TextBlock Text="{Binding Resource.DownloadsFormatted}"
                                                            FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -623,7 +632,7 @@
 
                                     <Border Style="{StaticResource StatCard}">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="⭐" FontSize="16" VerticalAlignment="Center"/>
+                                            <ui:SymbolIcon Symbol="Star24" FontSize="17" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Center"/>
                                             <StackPanel Margin="8,0,0,0">
                                                 <TextBlock Text="{Binding Resource.FollowersFormatted}"
                                                            FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -697,8 +706,11 @@
                         <Border Background="{DynamicResource Surface4Brush}" CornerRadius="{StaticResource RadiusLarge}" Padding="24,20"
                                 BorderBrush="{DynamicResource GlassLightBrush}" BorderThickness="1">
                             <StackPanel>
-                                <TextBlock Text="📋 描述" FontSize="15" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,12"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <ui:SymbolIcon Symbol="DocumentText24" FontSize="16" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                    <TextBlock Text="描述" FontSize="15" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
 
                                 <!-- 正文：Markdown 渲染成原生 WPF 元素（标题/列表/代码块/图片/可点链接）。
                                      ⚠ 原来这里是 TextBlock Text="{Binding Resource.Description}"，
@@ -750,9 +762,10 @@
                                                 Background="{DynamicResource Surface2Brush}" ClipToBounds="True">
                                             <Grid>
                                                 <!-- 未加载完时给个占位（之前是纯白块，看起来像坏了） -->
-                                                <TextBlock Text="🖼️" FontSize="26" Opacity="0.35"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                           Visibility="{Binding HasImage, Converter={StaticResource InverseBoolToVis}}"/>
+                                                <ui:SymbolIcon Symbol="Image24" FontSize="28" Opacity="0.35"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                               Visibility="{Binding HasImage, Converter={StaticResource InverseBoolToVis}}"/>
                                                 <Image Source="{Binding Image}" Stretch="UniformToFill" motion:MotionAssist.PopInOnSource="True"
                                                        RenderOptions.BitmapScalingMode="HighQuality"/>
                                             </Grid>
@@ -773,8 +786,11 @@
 
                         <StackPanel>
                             <Grid Margin="0,0,0,14">
-                                <TextBlock Text="📦 版本选择" FontSize="16" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="Box24" FontSize="16" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                    <TextBlock Text="版本选择" FontSize="16" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
 
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                     <!-- Sort -->

@@ -82,11 +82,14 @@ namespace TsuruLauncher.Services
 
             var root = JObject.Parse(body);
             string accessToken = (string?)root["accessToken"] ?? "";
-            string profileId = (string?)root["selectedProfile"]?["id"] ?? "";
-            string profileName = (string?)root["selectedProfile"]?["name"] ?? username.Trim();
+            var profileNode = root["selectedProfile"] ?? (root["availableProfiles"] as JArray)?.FirstOrDefault();
+            string profileId = (string?)profileNode?["id"] ?? "";
+            string profileName = (string?)profileNode?["name"] ?? username.Trim();
 
             if (string.IsNullOrEmpty(accessToken))
                 throw new YggdrasilException("服务器没有返回 accessToken，可能该账号还没有创建角色。");
+            if (string.IsNullOrEmpty(profileId))
+                throw new YggdrasilException("该外置账号尚未在皮肤站创建游戏角色，请先登录网站创建角色后再试。");
 
             var account = new Account
             {

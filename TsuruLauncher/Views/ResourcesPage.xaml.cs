@@ -137,13 +137,12 @@ namespace TsuruLauncher.Views
                     ScheduleResultsRefresh(e.PropertyName);
                     break;
                 case nameof(ViewModels.ResourcesViewModel.IsFeaturedLoading):
-                    // ⚠ 分类 / 游戏版本切换走的是「精选」这条链路（LoadFeaturedContentAsync），
-                    // 它只把 IsFeaturedLoading 落回 false，**没有任何东西会把结果区淡回来**。
-                    // 而上面 SelectedCategory 的 case 已经把 ResultsStack 淡出到 0 了 ——
-                    // 于是切换分类后内容永远停在淡出态（用户看到的就是「点了分类什么都没有」）。
-                    // 之前只监听了 HasSearchResults / IsBusy，这两个在精选链路上都不会变。
                     if (DataContext is ViewModels.ResourcesViewModel flvm && !flvm.IsFeaturedLoading)
                         ScheduleResultsRefresh("featured-loaded");
+                    break;
+                case nameof(ViewModels.ResourcesViewModel.HasFeaturedError):
+                    if (DataContext is ViewModels.ResourcesViewModel fevm && fevm.HasFeaturedError)
+                        ScheduleResultsRefresh("featured-error");
                     break;
                 case nameof(ViewModels.ResourcesViewModel.IsListView):
                     // 网格 / 列表切换：走独立的「视图切换」路径（见 ApplyViewSwitch），
@@ -904,9 +903,10 @@ namespace TsuruLauncher.Views
                 // 最内层自己就能滚：不吞事件，交给 WPF 原生滚动（原生步长）
                 if (inner != null && _wheelChain.Count > 0 && ReferenceEquals(inner, _wheelChain[0]))
                 {
-                    Utilities.Logger.LogInfo(
-                        $"[Wheel] native target={Describe(inner)} delta={e.Delta} " +
-                        $"offset={inner.VerticalOffset:0.#}/{inner.ScrollableHeight:0.#} chain={DescribeChain()}");
+                    if (MotionPerf.VerboseLogging)
+                        Utilities.Logger.LogInfo(
+                            $"[Wheel] native target={Describe(inner)} delta={e.Delta} " +
+                            $"offset={inner.VerticalOffset:0.#}/{inner.ScrollableHeight:0.#} chain={DescribeChain()}");
                     return;
                 }
 
@@ -914,7 +914,8 @@ namespace TsuruLauncher.Views
                 var outer = inner ?? ResultsScroll;
                 if (outer == null || !CanScrollFurther(outer, e.Delta))
                 {
-                    Utilities.Logger.LogInfo($"[Wheel] no-op delta={e.Delta} chain={DescribeChain()}");
+                    if (MotionPerf.VerboseLogging)
+                        Utilities.Logger.LogInfo($"[Wheel] no-op delta={e.Delta} chain={DescribeChain()}");
                     return;
                 }
 
@@ -922,10 +923,11 @@ namespace TsuruLauncher.Views
                 double requested = ScrollByNotches(outer, e.Delta);
                 e.Handled = true;
 
-                Utilities.Logger.LogInfo(
-                    $"[Wheel] forwarded target={Describe(outer)} delta={e.Delta} " +
-                    $"offset={before:0.#}->requested {requested:0.#}/{outer.ScrollableHeight:0.#} " +
-                    $"chain={DescribeChain()}");
+                if (MotionPerf.VerboseLogging)
+                    Utilities.Logger.LogInfo(
+                        $"[Wheel] forwarded target={Describe(outer)} delta={e.Delta} " +
+                        $"offset={before:0.#}->requested {requested:0.#}/{outer.ScrollableHeight:0.#} " +
+                        $"chain={DescribeChain()}");
             }
             catch (Exception ex)
             {
@@ -942,9 +944,10 @@ namespace TsuruLauncher.Views
                 if (!double.IsNaN(_lastScrollLoggedOffset) && Math.Abs(_lastScrollLoggedOffset - offset) < 0.01) return;
                 _lastScrollLoggedOffset = offset;
 
-                Utilities.Logger.LogInfo(
-                    $"[Wheel] main-scroll offset={offset:0.#} change={e.VerticalChange:+0.#;-0.#} " +
-                    $"scrollable={e.ExtentHeight - e.ViewportHeight:0.#} viewport={e.ViewportHeight:0.#} extent={e.ExtentHeight:0.#}");
+                if (MotionPerf.VerboseLogging)
+                    Utilities.Logger.LogInfo(
+                        $"[Wheel] main-scroll offset={offset:0.#} change={e.VerticalChange:+0.#;-0.#} " +
+                        $"scrollable={e.ExtentHeight - e.ViewportHeight:0.#} viewport={e.ViewportHeight:0.#} extent={e.ExtentHeight:0.#}");
             }
             catch { }
         }

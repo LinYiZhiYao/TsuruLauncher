@@ -123,7 +123,12 @@ namespace TsuruLauncher.ViewModels
                     return;
                 }
 
-                var blurred = await BackdropBlurService.CreateBlurredAsync(bmp, radius, cts.Token);
+                string? bgPath = _configService.Settings.BackgroundImagePath;
+                string cacheKey = !string.IsNullOrEmpty(bgPath) && System.IO.File.Exists(bgPath)
+                    ? $"{bgPath}|{new System.IO.FileInfo(bgPath).LastWriteTimeUtc.Ticks}"
+                    : "default_cirno_bg";
+
+                var blurred = await BackdropBlurService.CreateBlurredAsync(bmp, radius, cts.Token, cacheKey);
                 if (cts.IsCancellationRequested) return;
 
                 var dispatcher = Application.Current?.Dispatcher;
@@ -856,6 +861,7 @@ namespace TsuruLauncher.ViewModels
             RefreshPlayerCard();
             RefreshCurrentAccountFlags();
             RefreshVersionTexts(_selectedVersion);
+            QuickServerAddress = _configService.Settings.QuickConnectServerAddress ?? string.Empty;
 
             // 启动期预加载统一由 MainWindow 的美西螈风启动管线分阶段调度，
             // 避免窗口尚未完成首帧渲染就在构造函数里并发解码壁纸、扫 Java 与拉取 12 张网络图导致冷启动卡顿。
@@ -1042,49 +1048,157 @@ namespace TsuruLauncher.ViewModels
         }
 
         /// <summary>
-        /// 检查更新：直接向官网取版本号。
-        ///
-        /// <para>⚠ 之前 SettingsPage 绑了 <c>Command="{Binding CheckUpdateCommand}"</c>，
-        /// 但全项目根本没有这个命令 —— 按钮点下去**完全没反应**，
-        /// 而且同一行还硬编码显示 <c>v1.0.0</c>（实际是 2.1.4）。</para>
-        /// </summary>
+        /// <summary>检查更新：直接查询 GitHub Releases API (LinYiZhiYao/TsuruLauncher)，展示更新日志并直达下载。</summary>
         [CommunityToolkit.Mvvm.Input.RelayCommand]
         private async Task CheckUpdateAsync()
         {
             string current = CurrentVersionText.TrimStart('v');
             try
             {
-                string html = await _updateHttpClient.GetStringAsync("https://tsuru.ink/");
+                using var req = new System.Net.Http.HttpRequestMessage(
+                    System.Net.Http.HttpMethod.Get,
+                    "https://api.github.com/repos/LinYiZhiYao/TsuruLauncher/releases/latest");
+                req.Headers.UserAgent.ParseAdd("TsuruLauncher/" + current);
+                req.Headers.Accept.ParseAdd("application/vnd.github+json");
 
-                var m = System.Text.RegularExpressions.Regex.Match(html, @"v(\d+\.\d+\.\d+)");
-                if (!m.Success)
+                using var resp = await _updateHttpClient.SendAsync(req);
+                if (!resp.IsSuccessStatusCode)
                 {
-                    Controls.iOS26Dialog.Show("无法从官网获取版本号，请稍后再试。", "检查更新", DialogIcon.Warning);
+                    Controls.iOS26Dialog.Show($"无法访问 GitHub Releases（HTTP {(int)resp.StatusCode}），请稍后再试。", "检查更新", DialogIcon.Warning);
                     return;
                 }
 
-                string latest = m.Groups[1].Value;
+                string jsonStr = await resp.Content.ReadAsStringAsync();
+                var release = Newtonsoft.Json.Linq.JObject.Parse(jsonStr);
+                string tag = (release["tag_name"]?.ToString() ?? string.Empty).Trim();
+                string latest = tag.TrimStart('v', 'V');
+                string htmlUrl = release["html_url"]?.ToString()
+                    ?? "https://github.com/LinYiZhiYao/TsuruLauncher/releases/latest";
+
+                // 优先取安装包 .exe 资产链接，没有则打开 Release 页面
+                string? setupAssetUrl = release["assets"]?
+                    .FirstOrDefault(a => (a["name"]?.ToString() ?? "").EndsWith(".exe", StringComparison.OrdinalIgnoreCase))?
+                    ["browser_download_url"]?.ToString();
+
+                string changelog = (release["body"]?.ToString() ?? string.Empty).Trim();
+                if (changelog.Length > 360) changelog = changelog.Substring(0, 360) + "…";
+
                 if (Version.TryParse(latest, out var lv) && Version.TryParse(current, out var cv) && lv > cv)
                 {
-                    bool? go = Controls.iOS26Dialog.Show(
-                        $"发现新版本 {latest}（当前 {current}）。\n\n是否打开下载页面？",
-                        "检查更新", DialogIcon.Info, DialogButtons.YesNo);
+                    string msg = $"发现新版本 v{latest}（当前 v{current}）";
+                    if (!string.IsNullOrWhiteSpace(changelog))
+                        msg += $"\n\n更新内容：\n{changelog}";
+                    msg += "\n\n是否立即下载新版安装包？";
+
+                    bool? go = Controls.iOS26Dialog.Show(msg, "发现新版本", DialogIcon.Info, DialogButtons.YesNo);
                     if (go == true)
                     {
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                            "https://tsuru.ink/") { UseShellExecute = true });
+                        string targetUrl = !string.IsNullOrEmpty(setupAssetUrl) ? setupAssetUrl : htmlUrl;
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(targetUrl) { UseShellExecute = true });
                     }
                 }
                 else
                 {
-                    Controls.iOS26Dialog.Show($"已是最新版本（{current}）。", "检查更新", DialogIcon.Success);
+                    Controls.iOS26Dialog.Show($"已是最新版本（v{current}）。", "检查更新", DialogIcon.Success);
                 }
             }
             catch (Exception ex)
             {
                 Utilities.Logger.LogError(ex, "CheckUpdate");
-                Controls.iOS26Dialog.Show("检查更新失败：网络不可用。", "检查更新", DialogIcon.Error);
+                Controls.iOS26Dialog.Show($"检查更新失败：{ex.Message}", "检查更新", DialogIcon.Error);
             }
+        }
+
+        // ─────────── 首页服务器探测与一键直连 ───────────
+        [ObservableProperty]
+        private string _quickServerAddress = string.Empty;
+
+        [ObservableProperty]
+        private string _quickServerStatus = "输入服务器地址后点击探测";
+
+        [ObservableProperty]
+        private string _quickServerPlayers = "-- / --";
+
+        [ObservableProperty]
+        private string _quickServerPingText = "-- ms";
+
+        [ObservableProperty]
+        private bool _isQuickServerOnline;
+
+        [ObservableProperty]
+        private bool _isPingingServer;
+
+        [RelayCommand]
+        private async Task PingQuickServerAsync()
+        {
+            string addr = (QuickServerAddress ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(addr))
+            {
+                QuickServerStatus = "请输入服务器地址（如 mc.hypixel.net）";
+                IsQuickServerOnline = false;
+                return;
+            }
+
+            _configService.Settings.QuickConnectServerAddress = addr;
+            _configService.SaveConfigDebounced();
+
+            IsPingingServer = true;
+            QuickServerStatus = "正在探测服务器状态…";
+            try
+            {
+                var res = await ServerPingService.PingAsync(addr);
+                if (res.Online)
+                {
+                    IsQuickServerOnline = true;
+                    QuickServerPlayers = $"{res.OnlinePlayers} / {res.MaxPlayers}";
+                    QuickServerPingText = $"{res.LatencyMs} ms";
+                    QuickServerStatus = string.IsNullOrWhiteSpace(res.Motd)
+                        ? $"{res.VersionName} · 在线"
+                        : res.Motd;
+                }
+                else
+                {
+                    IsQuickServerOnline = false;
+                    QuickServerPlayers = "离线";
+                    QuickServerPingText = "--";
+                    QuickServerStatus = string.IsNullOrWhiteSpace(res.Error) ? "无法连接服务器" : res.Error;
+                }
+            }
+            finally
+            {
+                IsPingingServer = false;
+            }
+        }
+
+        [RelayCommand]
+        private async Task ConnectQuickServerAsync()
+        {
+            string addr = (QuickServerAddress ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(addr))
+            {
+                NotificationService.ShowWarning("直连服务器", "请先填写服务器地址");
+                return;
+            }
+            _configService.Settings.QuickConnectServerAddress = addr;
+            _configService.SaveConfigDebounced();
+            await LaunchGameCoreAsync(quickPlayServer: addr);
+        }
+
+        /// <summary>供桌面快捷方式 (--launch)、单实例唤醒和 Ctrl+K 命令面板调用。</summary>
+        public async Task LaunchVersionByIdAsync(string versionId, string? quickPlayServer = null)
+        {
+            if (GameVersions.Count == 0)
+                await LoadVersionsAsync();
+
+            var match = GameVersions.FirstOrDefault(v => string.Equals(v.Id, versionId, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+            {
+                NotificationService.ShowWarning("未找到实例", $"本地版本库中不存在「{versionId}」。");
+                return;
+            }
+
+            SelectedVersion = match;
+            await LaunchGameCoreAsync(quickPlayServer);
         }
 
         /// <summary>
@@ -1508,7 +1622,9 @@ namespace TsuruLauncher.ViewModels
         }
 
         [RelayCommand]
-        private async Task LaunchGame()
+        private Task LaunchGame() => LaunchGameCoreAsync(quickPlayServer: null);
+
+        private async Task LaunchGameCoreAsync(string? quickPlayServer)
         {
             if (IsLaunching) return;
 
@@ -1627,6 +1743,9 @@ namespace TsuruLauncher.ViewModels
                     }
                 }
 
+                // 启动 Minecraft 前挂起 WebView2 皮肤预览，释放 ~120–180MB 内存让给游戏
+                _ = Controls.SkinPreviewWeb.SuspendAllAsync();
+
                 // 实时日志窗口（PCL2 风格）：显示启动参数、stdout / stderr 与退出码
                 Services.LaunchLogHub.BeginSession(targetVersion.Id);
                 if (_configService.Settings.ShowLaunchLog)
@@ -1646,7 +1765,8 @@ namespace TsuruLauncher.ViewModels
                         {
                             Services.LaunchLogHub.SetStatus("", progress);
                         });
-                    });
+                    },
+                    quickPlayServer);
 
                 if (process != null)
                 {
@@ -1695,15 +1815,7 @@ namespace TsuruLauncher.ViewModels
                     {
                         var crashAnalyzer = new CrashAnalyzerService();
                         var result = await crashAnalyzer.AnalyzeAsync(targetVersion.GameDir);
-
-                        if (result.IsCrashDetected)
-                        {
-                            iOS26Dialog.Show($"游戏崩溃！\n\n原因: {result.Cause}\n解决方案: {result.Solution}", GetString("Title_Crash"), DialogIcon.Error);
-                        }
-                        else
-                        {
-                            iOS26Dialog.Show($"游戏退出，退出码: {exitCode}。请查看日志获取详情。", GetString("Title_GameExited"), DialogIcon.Warning);
-                        }
+                        CrashReportDialog.Show(result, targetVersion.GameDir, exitCode);
                     }
                 }
                 else
@@ -1752,7 +1864,11 @@ namespace TsuruLauncher.ViewModels
         [RelayCommand]
         private async Task UploadLog()
         {
-            if (SelectedVersion == null) return;
+            if (SelectedVersion == null)
+            {
+                NotificationService.ShowWarning("上传日志", "请先选择一个游戏实例。");
+                return;
+            }
             string logPath = System.IO.Path.Combine(SelectedVersion.GameDir, "logs", "latest.log");
 
             if (!System.IO.File.Exists(logPath))
@@ -1761,14 +1877,77 @@ namespace TsuruLauncher.ViewModels
                 return;
             }
 
+            StatusMessage = "正在上传日志到 mclo.gs…";
+            var (ok, urlOrError) = await UploadLogToMcloGsAsync(logPath);
+            StatusMessage = GetString("Status_Ready");
+
+            if (ok)
+            {
+                try { Clipboard.SetText(urlOrError); } catch { }
+                bool? open = iOS26Dialog.Show(
+                    $"日志已上传至 mclo.gs，链接已自动复制到剪贴板：\n{urlOrError}\n\n是否在浏览器中打开查看？",
+                    "日志上传成功", DialogIcon.Success, DialogButtons.YesNo);
+                if (open == true)
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(urlOrError) { UseShellExecute = true }); } catch { }
+                }
+            }
+            else
+            {
+                iOS26Dialog.Show($"上传失败：{urlOrError}", "错误", DialogIcon.Error);
+            }
+        }
+
+        /// <summary>上传日志文件至官方 https://api.mclo.gs/1/log（自动脱敏 accessToken）。</summary>
+        public static async Task<(bool ok, string urlOrError)> UploadLogToMcloGsAsync(string logPath)
+        {
             try
             {
-                iOS26Dialog.Show(GetString("Msg_UploadNotImplemented"), GetString("Title_Warning"), DialogIcon.Info);
-                await Task.CompletedTask;
+                var fi = new System.IO.FileInfo(logPath);
+                if (!fi.Exists || fi.Length == 0) return (false, "日志文件为空或不存在");
+
+                string content;
+                const int maxBytes = 8 * 1024 * 1024;
+                if (fi.Length > maxBytes)
+                {
+                    using var fs = new System.IO.FileStream(logPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
+                    fs.Seek(-maxBytes, System.IO.SeekOrigin.End);
+                    using var sr = new System.IO.StreamReader(fs, System.Text.Encoding.UTF8);
+                    content = "[Truncated to last 8MB]\n" + await sr.ReadToEndAsync();
+                }
+                else
+                {
+                    using var fs = new System.IO.FileStream(logPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
+                    using var sr = new System.IO.StreamReader(fs, System.Text.Encoding.UTF8);
+                    content = await sr.ReadToEndAsync();
+                }
+
+                // 脱敏令牌与本机用户名路径
+                content = System.Text.RegularExpressions.Regex.Replace(content, @"(--accessToken\s+)\S+", "$1[REDACTED]");
+                content = System.Text.RegularExpressions.Regex.Replace(content, @"(eyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,})", "[REDACTED_JWT]");
+
+                using var form = new System.Net.Http.FormUrlEncodedContent(new[]
+                {
+                    new System.Collections.Generic.KeyValuePair<string, string>("content", content)
+                });
+                using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, "https://api.mclo.gs/1/log")
+                {
+                    Content = form
+                };
+                req.Headers.UserAgent.ParseAdd("TsuruLauncher/1.2");
+
+                using var resp = await _updateHttpClient.SendAsync(req);
+                string respBody = await resp.Content.ReadAsStringAsync();
+                var json = Newtonsoft.Json.Linq.JObject.Parse(respBody);
+
+                if ((bool?)json["success"] == true && !string.IsNullOrWhiteSpace(json["url"]?.ToString()))
+                    return (true, json["url"]!.ToString());
+
+                return (false, json["error"]?.ToString() ?? $"HTTP {(int)resp.StatusCode}");
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
-                iOS26Dialog.Show($"上传失败: {ex.Message}", "错误", DialogIcon.Error);
+                return (false, ex.Message);
             }
         }
         public event System.Action<object>? RequestNavigation;

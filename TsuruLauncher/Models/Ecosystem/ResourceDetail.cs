@@ -112,9 +112,12 @@ namespace TsuruLauncher.Models.Ecosystem
         public string Author { get => _author; set => SetProperty(ref _author, value); }
         public long Downloads { get => _downloads; set => SetProperty(ref _downloads, value); }
         public int Followers { get => _followers; set => SetProperty(ref _followers, value); }
-        public DateTime DateCreated { get => _dateCreated; set => SetProperty(ref _dateCreated, value); }
-        public DateTime DateModified { get => _dateModified; set => SetProperty(ref _dateModified, value); }
-        public string License { get => _license; set => SetProperty(ref _license, value); }
+        public DateTime DateCreated { get => _dateCreated; set { if (SetProperty(ref _dateCreated, value)) OnPropertyChanged(nameof(DateCreatedDisplay)); } }
+        public DateTime DateModified { get => _dateModified; set { if (SetProperty(ref _dateModified, value)) OnPropertyChanged(nameof(DateModifiedDisplay)); } }
+        public string License { get => _license; set { if (SetProperty(ref _license, value)) OnPropertyChanged(nameof(LicenseDisplay)); } }
+        public string DateCreatedDisplay => _dateCreated.Year >= 2000 ? _dateCreated.ToString("yyyy-MM-dd") : "—";
+        public string DateModifiedDisplay => _dateModified.Year >= 2000 ? _dateModified.ToString("yyyy-MM-dd") : "—";
+        public string LicenseDisplay => string.IsNullOrWhiteSpace(_license) ? "—" : _license;
         public ProjectPlatform Platform { get => _platform; set => SetProperty(ref _platform, value); }
         public ProjectType Type { get => _type; set => SetProperty(ref _type, value); }
         public string WebUrl { get => _webUrl; set => SetProperty(ref _webUrl, value); }

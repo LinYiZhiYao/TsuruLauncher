@@ -171,6 +171,13 @@ namespace TsuruLauncher.ViewModels
 
         public string SharedDirectoryPreview => DefaultGamePath;
 
+        public string SelectedDirectoryPreview => DirectoryMode switch
+        {
+            "Isolated" => IsolatedDirectoryPreview + "（版本隔离 · 独立 mods / saves）",
+            "Shared" => SharedDirectoryPreview + "（版本共享 · 共用 .minecraft）",
+            _ => DefaultDirectoryPreview + "（默认目录 · 跟随全局隔离设置）"
+        };
+
         // ── 加载器可用性（不支持的项在界面上置灰 + ToolTip 说明） ──
 
         public bool IsNoneLoaderEnabled => true;
@@ -616,6 +623,122 @@ namespace TsuruLauncher.ViewModels
             DownloadVersion(version);
         }
 
+        /// <summary>一键克隆实例（复制版本 JSON/JAR、mods、config、tsuru_profile.json，便于试装新 Mod）。</summary>
+        [RelayCommand]
+        private async Task CloneInstance(InstanceCard? card)
+        {
+            if (card == null || card.IsInstalling) return;
+            var mainVm = GetMainViewModel();
+            var src = card.Instance
+                      ?? mainVm?.GameVersions.FirstOrDefault(v => string.Equals(v.Id, card.VersionId, StringComparison.OrdinalIgnoreCase));
+            if (src == null) return;
+
+            string versionsRoot = Path.Combine(src.RootPath, "versions");
+            string srcVerDir = Path.Combine(versionsRoot, src.Id);
+            if (!Directory.Exists(srcVerDir))
+            {
+                iOS26Dialog.Show("未找到源实例目录。", "克隆失败", DialogIcon.Warning);
+                return;
+            }
+
+            string newId = src.Id + "-copy";
+            int suffix = 2;
+            while (Directory.Exists(Path.Combine(versionsRoot, newId)))
+            {
+                newId = $"{src.Id}-copy{suffix++}";
+            }
+
+            bool? ok = iOS26Dialog.Show(
+                $"将把实例「{src.Id}」克隆为新实例「{newId}」（含版本文件、Mods 与配置文件）。是否继续？",
+                "克隆实例", DialogIcon.Info, DialogButtons.YesNo);
+            if (ok != true) return;
+
+            string destVerDir = Path.Combine(versionsRoot, newId);
+            try
+            {
+                mainVm?.NotificationService.ShowInfo("正在克隆实例", $"正在复制「{src.Id}」→「{newId}」…");
+                await Task.Run(() =>
+                {
+                    CopyDirectoryRecursive(srcVerDir, destVerDir, skipDirNames: new[] { "natives", "logs", "crash-reports", "saves" });
+
+                    // 重命名 <id>.json 与 <id>.jar，并更新 JSON 内的 id 字段
+                    string oldJson = Path.Combine(destVerDir, src.Id + ".json");
+                    string newJson = Path.Combine(destVerDir, newId + ".json");
+                    if (File.Exists(oldJson))
+                    {
+                        var jObj = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(oldJson));
+                        jObj["id"] = newId;
+                        File.WriteAllText(newJson, jObj.ToString(Newtonsoft.Json.Formatting.Indented));
+                        File.Delete(oldJson);
+                    }
+
+                    string oldJar = Path.Combine(destVerDir, src.Id + ".jar");
+                    string newJar = Path.Combine(destVerDir, newId + ".jar");
+                    if (File.Exists(oldJar) && !File.Exists(newJar))
+                        File.Move(oldJar, newJar);
+                });
+
+                if (mainVm != null) await mainVm.LoadVersionsAsync();
+                await RefreshInstances();
+                mainVm?.NotificationService.ShowSuccess("克隆完成", $"已创建新实例「{newId}」");
+            }
+            catch (Exception ex)
+            {
+                iOS26Dialog.Show($"克隆实例失败：{ex.Message}", "错误", DialogIcon.Error);
+            }
+        }
+
+        private static void CopyDirectoryRecursive(string sourceDir, string targetDir, string[] skipDirNames)
+        {
+            Directory.CreateDirectory(targetDir);
+            foreach (var file in Directory.GetFiles(sourceDir))
+            {
+                string destFile = Path.Combine(targetDir, Path.GetFileName(file));
+                File.Copy(file, destFile, overwrite: true);
+            }
+            foreach (var dir in Directory.GetDirectories(sourceDir))
+            {
+                string name = Path.GetFileName(dir);
+                if (skipDirNames.Any(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                CopyDirectoryRecursive(dir, Path.Combine(targetDir, name), skipDirNames);
+            }
+        }
+
+        /// <summary>在桌面创建一键直启该实例的快捷方式（TsuruLauncher.exe --launch "ID"）。</summary>
+        [RelayCommand]
+        private void CreateShortcut(InstanceCard? card)
+        {
+            if (card == null || string.IsNullOrWhiteSpace(card.VersionId)) return;
+            try
+            {
+                string exePath = Environment.ProcessPath
+                    ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TsuruLauncher.exe");
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string safeName = SafeFolderName(string.IsNullOrWhiteSpace(card.Name) ? card.VersionId : card.Name);
+                string lnkPath = Path.Combine(desktop, $"MC - {safeName}.lnk");
+
+                Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null)
+                    throw new InvalidOperationException("系统缺少 WScript.Shell 组件");
+
+                dynamic shell = Activator.CreateInstance(shellType)!;
+                dynamic shortcut = shell.CreateShortcut(lnkPath);
+                shortcut.TargetPath = exePath;
+                shortcut.Arguments = $"--launch \"{card.VersionId}\"";
+                shortcut.WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppDomain.CurrentDomain.BaseDirectory;
+                shortcut.Description = $"通过 Tsuru Launcher 一键启动 {card.VersionId}";
+                shortcut.IconLocation = exePath + ",0";
+                shortcut.Save();
+
+                GetMainViewModel()?.NotificationService.ShowSuccess("快捷方式已创建", $"桌面已生成「MC - {safeName}」，双击即可直启游戏！");
+            }
+            catch (Exception ex)
+            {
+                iOS26Dialog.Show($"创建桌面快捷方式失败：{ex.Message}", "错误", DialogIcon.Error);
+            }
+        }
+
         // ═════════════════════════ 创建实例向导 ═════════════════════════
 
         [RelayCommand]
@@ -836,7 +959,13 @@ namespace TsuruLauncher.ViewModels
         partial void OnInstanceNameChanged(string value)
         {
             OnPropertyChanged(nameof(IsolatedDirectoryPreview));
+            OnPropertyChanged(nameof(SelectedDirectoryPreview));
             OnPropertyChanged(nameof(CanCreateInstance));
+        }
+
+        partial void OnDirectoryModeChanged(string value)
+        {
+            OnPropertyChanged(nameof(SelectedDirectoryPreview));
         }
 
         partial void OnWizardVersionChanged(DownloadableVersion? value)
@@ -849,6 +978,17 @@ namespace TsuruLauncher.ViewModels
             OnPropertyChanged(nameof(FabricLoaderTip));
             OnPropertyChanged(nameof(ForgeLoaderTip));
             OnPropertyChanged(nameof(DirectoryModesHint));
+
+            // 切换到不支持当前加载器的 MC 版本时自动回退到原版，避免选中状态停留在置灰项上
+            bool stillOk = WizardLoader switch
+            {
+                "Fabric" => IsFabricLoaderEnabled,
+                "Forge" => IsForgeLoaderEnabled,
+                "NeoForge" => IsNeoForgeLoaderEnabled,
+                "Quilt" => IsQuiltLoaderEnabled,
+                _ => true
+            };
+            if (!stillOk) WizardLoader = "None";
         }
 
         partial void OnIsInstallingChanged(bool value)

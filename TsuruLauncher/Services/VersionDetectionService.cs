@@ -48,9 +48,51 @@ namespace TsuruLauncher.Services
                 });
             }
 
-            // 3. TODO: 从配置文件加载用户自定义目录
+            // 3. 从配置文件加载用户自定义游戏目录（自动去重并跳过不存在的失效路径）
+            try
+            {
+                var customDirs = ConfigService.Instance.Settings.CustomGameDirectories;
+                if (customDirs != null)
+                {
+                    foreach (var rawDir in customDirs)
+                    {
+                        if (string.IsNullOrWhiteSpace(rawDir) || !Directory.Exists(rawDir)) continue;
+                        if (directories.Any(d => string.Equals(d.Path, rawDir, StringComparison.OrdinalIgnoreCase))) continue;
+
+                        string folderName = Path.GetFileName(rawDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                        directories.Add(new GameDirectory
+                        {
+                            Name = string.IsNullOrWhiteSpace(folderName) ? rawDir : $"自定义 · {folderName}",
+                            Path = rawDir,
+                            IsDefault = false,
+                            Source = DirectorySource.Manual
+                        });
+                    }
+                }
+            }
+            catch { }
 
             return directories;
+        }
+
+        public static void AddCustomDirectory(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            string full = Path.GetFullPath(path.Trim());
+            var list = ConfigService.Instance.Settings.CustomGameDirectories;
+            if (!list.Any(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Add(full);
+                ConfigService.Instance.SaveConfigDebounced();
+            }
+        }
+
+        public static void RemoveCustomDirectory(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var list = ConfigService.Instance.Settings.CustomGameDirectories;
+            int removed = list.RemoveAll(p => string.Equals(p, path.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (removed > 0) ConfigService.Instance.SaveConfigDebounced();
         }
 
         /// <summary>
@@ -291,25 +333,22 @@ namespace TsuruLauncher.Services
         }
 
         /// <summary>
-        /// 获取当前游戏路径（从配置或默认）
+        /// 获取当前游戏路径（优先配置，缺省落回 %APPDATA%\.minecraft）
         /// </summary>
         private string GetCurrentGamePath()
         {
-            // TODO: 从配置文件读取
-            // 暂时返回默认路径
-            string defaultPath = Path.Combine(
+            try
+            {
+                string configured = ConfigService.Instance.Settings.GamePath;
+                if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(configured))
+                    return configured;
+            }
+            catch { }
+
+            return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 ".minecraft"
             );
-            
-            // 如果存在D:\pc\2\.minecraft，优先使用（开发测试）
-            string devPath = @"D:\pc\2\.minecraft";
-            if (Directory.Exists(devPath))
-            {
-                return devPath;
-            }
-
-            return defaultPath;
         }
     }
 }

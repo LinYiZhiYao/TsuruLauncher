@@ -3,60 +3,36 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
-using TsuruLauncher.Services.Animation;
-using System.Windows.Navigation;
 using TsuruLauncher.Models;
 using TsuruLauncher.Services;
-using Microsoft.Win32;
+using TsuruLauncher.Services.Animation;
+using TsuruLauncher.ViewModels;
+using Wpf.Ui.Controls;
+using Button = System.Windows.Controls.Button;
+using TextBlock = System.Windows.Controls.TextBlock;
 
 namespace TsuruLauncher.Views
 {
     public partial class VersionSelectorPage : Page
     {
-        private VersionDetectionService _detectionService;
-        private List<GameDirectory> _directories;
-        private List<GameVersion> _allVersions;
-        private GameVersion? _selectedVersion;
-        private Border? _highlightedBorder;
-        private Action<GameVersion> _onVersionSelected;
+        private readonly VersionDetectionService _detectionService = new();
+        private readonly Action<GameVersion> _onVersionSelected;
+        private List<GameVersion> _allVersions = new();
+        private string _currentFolderPath = string.Empty;
+        private string _activeFilter = "all";
+        private bool _folderHookAttached;
 
         public VersionSelectorPage(Action<GameVersion> onVersionSelected)
         {
             InitializeComponent();
             _onVersionSelected = onVersionSelected;
-            _detectionService = new VersionDetectionService();
-            _directories = new List<GameDirectory>();
-            _allVersions = new List<GameVersion>();
-            
             LoadDirectories();
-        }
-
-        private void BackButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (NavigationService.CanGoBack)
-            {
-                NavigationService.GoBack();
-            }
-            else
-            {
-                // Fallback: Navigate specifically to HomePage if history is empty
-                NavigationService.Navigate(new HomePage());
-            }
         }
 
         private void LoadDirectories()
         {
-            // 文件夹列表现在由右侧信息栏的 Controls.VersionFolderPanel 承载，
-            // 它自己探测目录、自己渲染；选中后通过静态事件回来触发版本重载。
-            // ⚠ 这里挂了静态事件，但原来只在新实例构造时「先解再挂」，
-            //   而 HomePage.OpenVersionSelector_Click 每次点击都 new 一个页面 ——
-            //   上一个实例永远留在静态事件里，既泄漏内存，又会在用户选文件夹时
-            //   各自再跑一次同步 DetectVersions（重复扫描）。
-            //   现在页面卸载时主动解绑。
             if (!_folderHookAttached)
             {
                 Unloaded += OnVersionSelectorUnloaded;
@@ -64,352 +40,374 @@ namespace TsuruLauncher.Views
             }
             Controls.VersionFolderPanel.FolderSelected -= OnFolderSelected;
             Controls.VersionFolderPanel.FolderSelected += OnFolderSelected;
-
-            // 右栏那块的可见性/内容由外壳 SyncInfoPanelPageContent 负责，这里不碰。
         }
 
-        private bool _folderHookAttached;
-
-        /// <summary>页面卸载时解绑静态事件，避免旧实例被永久持有并重复扫描。</summary>
         private void OnVersionSelectorUnloaded(object sender, RoutedEventArgs e)
         {
             try { Controls.VersionFolderPanel.FolderSelected -= OnFolderSelected; } catch { }
         }
+
         private void OnFolderSelected(string path)
         {
             if (string.IsNullOrEmpty(path)) return;
+            _currentFolderPath = path;
             LoadVersionsForDirectory(path);
         }
 
         private void LoadVersionsForDirectory(string gamePath)
         {
             _allVersions = _detectionService.DetectVersions(gamePath);
-            DisplayVersionsByCategory();
+            int modCount = _allVersions.Count(v => v.Category == VersionCategory.Moddable);
+            int vanillaCount = _allVersions.Count(v => v.Category == VersionCategory.Vanilla);
+            VersionSummaryText.Text = $"共检测到 {_allVersions.Count} 个版本（{modCount} 个可装 Mod · {vanillaCount} 个常规版本）";
+            RenderVersions(animate: true);
         }
 
-        private void DisplayVersionsByCategory()
+        private void FilterPill_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is RadioButton rb && rb.Tag is string tag)
+            {
+                _activeFilter = tag;
+                RenderVersions(animate: true);
+            }
+        }
+
+        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            SearchHint.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            RenderVersions(animate: false);
+        }
+
+        private void Refresh_Click(object sender, RoutedEventArgs e)
+        {
+            if (!string.IsNullOrEmpty(_currentFolderPath))
+                LoadVersionsForDirectory(_currentFolderPath);
+        }
+
+        private void CreateNewInstance_Click(object sender, RoutedEventArgs e)
+        {
+            if (Application.Current.MainWindow is MainWindow mw)
+                mw.NavigateTo("download");
+        }
+
+        private void RenderVersions(bool animate)
         {
             VersionsPanel.Children.Clear();
+            string query = (SearchBox?.Text ?? string.Empty).Trim();
 
-            var moddableVersions = _allVersions.Where(v => v.Category == VersionCategory.Moddable).ToList();
-            var vanillaVersions = _allVersions.Where(v => v.Category == VersionCategory.Vanilla).ToList();
-            var brokenVersions = _allVersions.Where(v => v.Category == VersionCategory.Broken).ToList();
-
-            if (moddableVersions.Count > 0) AddVersionCategory($"可装 Mod ({moddableVersions.Count})", moddableVersions);
-            if (vanillaVersions.Count > 0) AddVersionCategory($"常规版本 ({vanillaVersions.Count})", vanillaVersions);
-            if (brokenVersions.Count > 0) AddVersionCategory($"错误的版本 ({brokenVersions.Count})", brokenVersions);
-
-            if (_allVersions.Count == 0)
+            var filtered = _allVersions.Where(v =>
             {
-                var noVersionsText = new TextBlock
+                if (_activeFilter == "moddable" && v.Category != VersionCategory.Moddable) return false;
+                if (_activeFilter == "vanilla" && v.Category != VersionCategory.Vanilla) return false;
+                if (!string.IsNullOrEmpty(query))
                 {
-                    Text = "未检测到任何版本\n请先下载或安装游戏版本",
-                    FontSize = 14, Opacity = 0.6, Foreground = Utilities.ThemeBrush.TextPrimary,
-                    HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center,
-                    Margin = new Thickness(0, 50, 0, 0)
-                };
-                VersionsPanel.Children.Add(noVersionsText);
+                    bool hit = v.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                               (v.MinecraftVersion?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                               (v.Loader?.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
+                    if (!hit) return false;
+                }
+                return true;
+            }).ToList();
+
+            string? activeSelectedId = (Application.Current?.MainWindow?.DataContext as MainViewModel)?.SelectedVersion?.Id;
+
+            if (filtered.Count == 0)
+            {
+                VersionsPanel.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(18),
+                    Padding = new Thickness(24, 42, 24, 42),
+                    Background = Res("GlassLightBrush"),
+                    BorderBrush = Res("GlassBorderBrush"),
+                    BorderThickness = new Thickness(1),
+                    Child = new StackPanel
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Children =
+                        {
+                            new SymbolIcon { Symbol = SymbolRegular.Cube24, FontSize = 36, Foreground = Res("TextTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center },
+                            new TextBlock
+                            {
+                                Text = string.IsNullOrEmpty(query) ? "当前目录还没有安装任何 Minecraft 版本" : $"未找到包含「{query}」的版本",
+                                FontSize = 14,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = Res("TextPrimaryBrush"),
+                                Margin = new Thickness(0, 12, 0, 0),
+                                HorizontalAlignment = HorizontalAlignment.Center
+                            },
+                            new TextBlock
+                            {
+                                Text = "点击右上角「新建实例」即可一键下载安装",
+                                FontSize = 12,
+                                Foreground = Res("TextTertiaryBrush"),
+                                Margin = new Thickness(0, 5, 0, 0),
+                                HorizontalAlignment = HorizontalAlignment.Center
+                            }
+                        }
+                    }
+                });
+                return;
             }
+
+            var moddable = filtered.Where(v => v.Category == VersionCategory.Moddable).ToList();
+            var vanilla = filtered.Where(v => v.Category == VersionCategory.Vanilla).ToList();
+            var broken = filtered.Where(v => v.Category == VersionCategory.Broken).ToList();
+
+            int cardIndex = 0;
+            if (moddable.Count > 0) AddGroup("可装 Mod", moddable, activeSelectedId, ref cardIndex, animate);
+            if (vanilla.Count > 0) AddGroup("常规版本", vanilla, activeSelectedId, ref cardIndex, animate);
+            if (broken.Count > 0) AddGroup("配置不完整", broken, activeSelectedId, ref cardIndex, animate);
         }
 
-        private void AddVersionCategory(string categoryName, List<GameVersion> versions)
+        private void AddGroup(string title, List<GameVersion> list, string? activeSelectedId, ref int cardIndex, bool animate)
         {
-            var categoryHeader = new Border
+            // 极简美西螈分组标题：纯文字 + 小数字胶囊，告别旧版丑陋灰条
+            var header = new StackPanel
             {
-                Background = Utilities.ThemeBrush.Surface4,
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(15, 12, 15, 12),
-                Margin = new Thickness(0, 10, 0, 10)
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(4, cardIndex == 0 ? 2 : 14, 0, 10)
             };
-            categoryHeader.Child = new TextBlock
+            header.Children.Add(new TextBlock
             {
-                Text = categoryName, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Utilities.ThemeBrush.TextPrimary
-            };
-            VersionsPanel.Children.Add(categoryHeader);
-
-            foreach (var version in versions)
+                Text = title,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Res("TextSecondaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            header.Children.Add(new Border
             {
-                VersionsPanel.Children.Add(CreateVersionItem(version));
-            }
-        }
-
-        private Border CreateVersionItem(GameVersion version)
-        {
-            // 视觉：轻量卡片（Surface4 底 + 1px 描边 + 圆角 12），
-            // 左侧图标放进圆角底衬里（不再让 emoji 裸奔），右侧「选择」用**描边**按钮而不是实心绿块
-            // —— 之前每行一个实心 Accent 按钮，一整屏绿块，观感很差。
-            var card = new Border
-            {
-                Background = Utilities.ThemeBrush.Surface4,
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(14, 12, 12, 12),
-                Margin = new Thickness(0, 0, 0, 10),
-                BorderBrush = Utilities.ThemeBrush.Border,
-                BorderThickness = new Thickness(1),
-                Tag = version,
-                Cursor = Cursors.Hand
-            };
-
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 图标
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 文字
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 选择
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 设置
-
-            // ① 图标底衬
-            var iconBox = new Border
-            {
-                Width = 42, Height = 42,
-                CornerRadius = new CornerRadius(11),
-                Background = Utilities.ThemeBrush.AccentAlpha(26),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(7, 1.5, 7, 1.5),
+                Margin = new Thickness(8, 0, 0, 0),
+                Background = Res("Surface4Brush"),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
-                    Text = version.Icon,
+                    Text = list.Count.ToString(),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Res("TextTertiaryBrush")
+                }
+            });
+            VersionsPanel.Children.Add(header);
+
+            foreach (var v in list)
+            {
+                bool isCurrent = !string.IsNullOrEmpty(activeSelectedId) &&
+                                 string.Equals(v.Id, activeSelectedId, StringComparison.OrdinalIgnoreCase);
+                var card = CreateVersionCard(v, isCurrent);
+                VersionsPanel.Children.Add(card);
+
+                if (animate && cardIndex < 8 && PageTransition.AnimationsEnabled)
+                {
+                    PageTransition.PlayContentFadeIn(card, staggerChildren: false, offsetY: 10, fromScale: 0.99);
+                }
+                cardIndex++;
+            }
+        }
+
+        private Border CreateVersionCard(GameVersion version, bool isCurrent)
+        {
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(15, 13, 14, 13),
+                Margin = new Thickness(0, 0, 0, 9),
+                Background = isCurrent ? Res("AccentGlassLightBrush") : Res("GlassLightBrush"),
+                BorderBrush = isCurrent ? Res("AccentBorderBrush") : Res("GlassBorderBrush"),
+                BorderThickness = new Thickness(isCurrent ? 1.3 : 1.0),
+                Cursor = Cursors.Hand,
+                Tag = version
+            };
+
+            // iOS 26 镜面追光 + 弹性按压 + 平滑悬停染色
+            LiquidGlassAssist.SetEnableSpecular(card, true);
+            LiquidGlassAssist.SetSpecularIntensity(card, 0.60);
+            LiquidGlassAssist.SetSpecularRadius(card, 170);
+            MotionAssist.SetPressScale(card, 0.988);
+            MotionAssist.SetPressScaleMs(card, 120);
+            MotionAssist.SetHoverTintBrush(card, Res("GlassHoverBrush"));
+            MotionAssist.SetHoverTintBorderBrush(card, Res("GlassBorderHoverBrush"));
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // 1. 干净的 Fluent 图标容器（告别生硬黑白 emoji）
+            SymbolRegular sym = version.Category switch
+            {
+                VersionCategory.Moddable => SymbolRegular.Apps24,
+                VersionCategory.Broken => SymbolRegular.Warning24,
+                _ => SymbolRegular.Cube24
+            };
+            var iconTile = new Border
+            {
+                Width = 44,
+                Height = 44,
+                CornerRadius = new CornerRadius(12),
+                Background = version.Category == VersionCategory.Broken
+                    ? new SolidColorBrush(Color.FromArgb(30, 245, 158, 11))
+                    : Res("AccentGlassMediumBrush"),
+                BorderBrush = Res("GlassBorderBrush"),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new SymbolIcon
+                {
+                    Symbol = sym,
                     FontSize = 20,
+                    Foreground = version.Category == VersionCategory.Broken ? Res("WarningBrush") : Res("AccentBrush"),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 }
             };
-            Grid.SetColumn(iconBox, 0);
-            grid.Children.Add(iconBox);
+            grid.Children.Add(iconTile);
 
-            // ② 名称 + 详情
+            // 2. 名称 + 标签胶囊行
             var info = new StackPanel { Margin = new Thickness(14, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-            info.Children.Add(new TextBlock
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            titleRow.Children.Add(new TextBlock
             {
                 Text = version.DisplayName,
-                FontSize = 15.5,
+                FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Utilities.ThemeBrush.TextPrimary,
+                Foreground = Res("TextPrimaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
-
-            string details = version.Type == VersionType.Release ? "正式版" : "快照版";
-            if (!string.IsNullOrEmpty(version.MinecraftVersion)) details += $"  ·  {version.MinecraftVersion}";
-            if (version.Loader != null) details += $"  ·  {version.Loader} {version.LoaderVersion}";
-            info.Children.Add(new TextBlock
+            if (isCurrent)
             {
-                Text = details,
-                FontSize = 11.5,
-                Foreground = Utilities.ThemeBrush.TextTertiary,
-                Margin = new Thickness(0, 3, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
+                titleRow.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(7, 2, 7, 2),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Background = Res("AccentGlassMediumBrush"),
+                    BorderBrush = Res("AccentBorderBrush"),
+                    BorderThickness = new Thickness(1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = "当前",
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Res("AccentBrush")
+                    }
+                });
+            }
+            info.Children.Add(titleRow);
+
+            var tags = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            tags.Children.Add(MakeTagPill(version.Type == VersionType.Release ? "正式版" : "快照版"));
+            if (!string.IsNullOrEmpty(version.MinecraftVersion))
+                tags.Children.Add(MakeTagPill(version.MinecraftVersion, mono: true));
+            if (version.Loader != null)
+                tags.Children.Add(MakeTagPill($"{version.Loader} {version.LoaderVersion}".Trim(), accent: true));
+            info.Children.Add(tags);
+
             Grid.SetColumn(info, 1);
             grid.Children.Add(info);
 
-            // ③ 「选择」——描边按钮（透明底 + 1px 边），hover 才填色。
-            //    永远可见，所以用户一眼知道点哪里；但不抢视线。
+            // 3. 右侧操作：选择 / 当前 + 设置齿轮
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
             var selectBtn = new Button
             {
-                Content = "选择",
-                Padding = new Thickness(16, 7, 16, 7),
-                MinWidth = 66,
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Utilities.ThemeBrush.TextPrimary,
-                Background = System.Windows.Media.Brushes.Transparent,
-                BorderBrush = Utilities.ThemeBrush.Border,
-                BorderThickness = new Thickness(1),
+                Content = isCurrent ? "✓ 使用中" : "选择",
+                Height = 32,
+                Padding = new Thickness(15, 0, 15, 0),
+                FontSize = 12,
                 Cursor = Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Center,
-                Tag = "select",
-                Template = BuildOutlineButtonTemplate()
+                FocusVisualStyle = null,
+                Style = Application.Current?.TryFindResource(isCurrent ? "iOS26.CapsuleButtonBrand" : "iOS26.SecondaryButton") as Style
             };
-            // 缩放动画：悬停弹一下 / 按下回缩 / 离开复位（Axolotl 那套手感）
-            var selectScale = new ScaleTransform(1, 1);
-            selectBtn.RenderTransformOrigin = new Point(0.5, 0.5);
-            selectBtn.RenderTransform = selectScale;
-            selectBtn.MouseEnter += (a, b) => AnimateScale(selectScale, 1.05, 180, AxolotlMotion.OvershootEase);
-            selectBtn.MouseLeave += (a, b) => AnimateScale(selectScale, 1.0, 160, AxolotlMotion.EaseOut);
-            selectBtn.PreviewMouseDown += (a, b) => AnimateScale(selectScale, 0.96, 90, null);
-            selectBtn.PreviewMouseUp += (a, b) => AnimateScale(selectScale, 1.05, 140, AxolotlMotion.OvershootEase);
-
-            selectBtn.Click += (s, e) =>
+            selectBtn.Click += (_, e) =>
             {
                 e.Handled = true;
-                HighlightSelectedVersion(card);
-                _selectedVersion = version;
-                ConfirmSelection();
+                SelectAndClose(version);
             };
-            Grid.SetColumn(selectBtn, 2);
-            grid.Children.Add(selectBtn);
+            actions.Children.Add(selectBtn);
 
-            // ④ ⚙ 设置
-            var settingsButton = new Button
+            var settingsBtn = new Button
             {
-                Width = 34, Height = 34,
-                Background = System.Windows.Media.Brushes.Transparent,
-                Foreground = Utilities.ThemeBrush.TextTertiary,
-                BorderThickness = new Thickness(0),
+                Width = 32,
+                Height = 32,
+                Margin = new Thickness(8, 0, 0, 0),
+                Padding = new Thickness(0),
                 Cursor = Cursors.Hand,
-                Margin = new Thickness(6, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "此版本的设置",
-                Content = new Wpf.Ui.Controls.SymbolIcon { Symbol = Wpf.Ui.Controls.SymbolRegular.Settings24, FontSize = 15 },
-                Template = BuildCircleIconTemplate()
+                FocusVisualStyle = null,
+                ToolTip = "实例设置",
+                Style = Application.Current?.TryFindResource("iOS26.SecondaryButton") as Style,
+                Content = new SymbolIcon { Symbol = SymbolRegular.Settings24, FontSize = 14 }
             };
-            settingsButton.Click += (s, e) =>
+            settingsBtn.Click += (_, e) =>
             {
                 e.Handled = true;
                 OpenVersionSettings(version);
             };
-            Grid.SetColumn(settingsButton, 3);
-            grid.Children.Add(settingsButton);
+            actions.Children.Add(settingsBtn);
+
+            Grid.SetColumn(actions, 2);
+            grid.Children.Add(actions);
 
             card.Child = grid;
-
-            // 悬停：整卡浅抬亮（不改描边，避免和「已选中」混淆）
-            card.MouseEnter += (s, e) =>
+            card.MouseLeftButtonUp += (_, e) =>
             {
-                if (!ReferenceEquals(card, _highlightedBorder))
-                    card.Background = Utilities.ThemeBrush.AccentAlpha(16);
-            };
-            card.MouseLeave += (s, e) =>
-            {
-                if (!ReferenceEquals(card, _highlightedBorder))
-                    card.Background = Utilities.ThemeBrush.Surface4;
-            };
-
-            // **单击整行 = 选中并确认**（不再要求双击；「选择」按钮走同一条路）
-            card.MouseLeftButtonUp += (s, e) =>
-            {
-                if (e.OriginalSource is DependencyObject dep && IsChildInteractive(dep)) return;
-                HighlightSelectedVersion(card);
-                _selectedVersion = version;
-                ConfirmSelection();
+                if (e.OriginalSource is DependencyObject dep && IsChildButton(dep)) return;
+                SelectAndClose(version);
                 e.Handled = true;
             };
-
             return card;
         }
 
-        /// <summary>
-        /// 「选择」按钮的模板：透明底 + 1px 描边，hover / 按下才填充。
-        /// 用模板而不是直接设 Background —— 这样 hover 态能走 DynamicResource，主题切换不会漏。
-        /// </summary>
-        /// <summary>
-        /// 「选择」按钮的模板 —— 要"灵动"：
-        ///   * 常态：透明底 + 1px 描边（不抢视线）
-        ///   * 悬停：180ms 填 Accent + 白字，同时**弹一下**（scale 1 → 1.05，过冲曲线）
-        ///   * 按下：scale 回缩到 0.96（有"按下去"的实感）
-        ///   * 离开：160ms 淡回描边态
-        /// 缩放走 RenderTransform 的 ScaleTransform（由模板工厂建、可被 Storyboard 按名字定位）。
-        /// </summary>
-        /// <summary>圆形图标按钮（⚙）：透明底，悬停淡出一层 accent 圆底 + 图标变色，150ms。</summary>
-        private static ControlTemplate BuildCircleIconTemplate()
+        private static Border MakeTagPill(string text, bool mono = false, bool accent = false) => new Border
         {
-            var template = new ControlTemplate(typeof(Button));
-            var border = new FrameworkElementFactory(typeof(Border));
-            border.Name = "Bd";
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(17));
-            border.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
-            var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-            presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-            border.AppendChild(presenter);
-            template.VisualTree = border;
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(7, 2, 7, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            Background = accent ? Res("AccentGlassLightBrush") : Res("Surface4Brush"),
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 10.5,
+                FontFamily = mono ? new FontFamily("Consolas, Microsoft YaHei UI") : SystemFonts.MessageFontFamily,
+                Foreground = accent ? Res("AccentBrush") : Res("TextSecondaryBrush")
+            }
+        };
 
-            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, Utilities.ThemeBrush.AccentAlpha(30), "Bd"));
-            hover.Setters.Add(new Setter(Control.ForegroundProperty, Utilities.ThemeBrush.Accent));
-            template.Triggers.Add(hover);
-            return template;
-        }
-
-        private static ControlTemplate BuildOutlineButtonTemplate()
-        {
-            var template = new ControlTemplate(typeof(Button));
-
-            var border = new FrameworkElementFactory(typeof(Border));
-            border.Name = "Bd";
-            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
-            border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
-            border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
-            border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
-            border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
-
-            var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-            presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-            border.AppendChild(presenter);
-            template.VisualTree = border;
-
-            // 悬停：180ms 填 Accent + 白字（缩放动画在 CreateVersionItem 里直接对 RenderTransform 做 ——
-            // FrameworkElementFactory **不接受 Freezable**（ScaleTransform 会抛
-            // "类型必须从 FrameworkElement…派生"），所以缩放不能写在模板里）
-            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, Utilities.ThemeBrush.Accent, "Bd"));
-            hover.Setters.Add(new Setter(Border.BorderBrushProperty, Utilities.ThemeBrush.Accent, "Bd"));
-            hover.Setters.Add(new Setter(Control.ForegroundProperty, Utilities.ThemeBrush.AccentForeground));
-            template.Triggers.Add(hover);
-
-            var pressed = new Trigger { Property = Button.IsPressedProperty, Value = true };
-            pressed.Setters.Add(new Setter(Border.BackgroundProperty, Utilities.ThemeBrush.Accent, "Bd"));
-            pressed.Setters.Add(new Setter(Control.ForegroundProperty, Utilities.ThemeBrush.AccentForeground));
-            template.Triggers.Add(pressed);
-
-            return template;
-        }
-
-        /// <summary>对某个 ScaleTransform 做一段缩放动画（弹一下 / 回缩）。</summary>
-        private static void AnimateScale(ScaleTransform scale, double to, int ms, IEasingFunction? ease)
-        {
-            var sx = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease };
-            var sy = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
-        }
-
-        /// <summary>圆形图标按钮（⚙）：透明底，悬停淡出一层 accent 圆底 + 图标变色，150ms。</summary>
-        // 防止点了「选择」或「⚙」按钮时，事件冒泡再触发整行的选中
-        private static bool IsChildInteractive(DependencyObject d)
+        private static bool IsChildButton(DependencyObject d)
         {
             while (d != null)
             {
                 if (d is System.Windows.Controls.Primitives.ButtonBase) return true;
-                d = System.Windows.Media.VisualTreeHelper.GetParent(d);
+                d = VisualTreeHelper.GetParent(d);
             }
             return false;
         }
 
-        private void HighlightSelectedVersion(Border selectedBorder)
+        private void SelectAndClose(GameVersion version)
         {
-            foreach (var child in VersionsPanel.Children)
-            {
-                if (child is Border border && border.Tag is GameVersion)
-                {
-                    border.Background = Utilities.ThemeBrush.Surface4;
-                    border.BorderBrush = Utilities.ThemeBrush.Border;
-                    border.BorderThickness = new Thickness(1);
-                }
-            }
-            selectedBorder.Background = Utilities.ThemeBrush.AccentAlpha(30);
-            selectedBorder.BorderBrush = Utilities.ThemeBrush.Accent;
-            selectedBorder.BorderThickness = new Thickness(1.5);
-            _highlightedBorder = selectedBorder;
-        }
-
-        private void ConfirmSelection()
-        {
-            if (_selectedVersion != null)
-            {
-                _onVersionSelected?.Invoke(_selectedVersion);
-                if (NavigationService.CanGoBack) NavigationService.GoBack();
-            }
+            _onVersionSelected?.Invoke(version);
+            if (NavigationService?.CanGoBack == true) NavigationService.GoBack();
         }
 
         private void OpenVersionSettings(GameVersion version)
         {
-            var gameInstance = new GameInstance
+            // 优先从主库取完整的 GameInstance（保留 Libraries、GameDir、profile 等）
+            var mainVm = Application.Current?.MainWindow?.DataContext as MainViewModel;
+            var matched = mainVm?.GameVersions.FirstOrDefault(g => string.Equals(g.Id, version.Id, StringComparison.OrdinalIgnoreCase));
+            var instance = matched ?? new GameInstance
             {
                 Id = version.Id,
                 RootPath = version.GamePath,
-                GameDir = version.GamePath,
-                Type = version.Type.ToString().ToLower()
+                GameDir = System.IO.Path.Combine(version.GamePath, "versions", version.Id),
+                Type = version.Type.ToString().ToLowerInvariant()
             };
-            NavigationService?.Navigate(new VersionSettingsPage(gameInstance));
+            NavigationService?.Navigate(new VersionSettingsPage(instance));
         }
+
+        private static Brush Res(string key)
+            => Application.Current?.TryFindResource(key) as Brush ?? new SolidColorBrush(Color.FromRgb(128, 128, 128));
     }
 }

@@ -33,8 +33,20 @@ namespace TsuruLauncher.Services.Ecosystem
                 status?.Report("Extracting package...");
                 progress?.Report(0);
 
-                // 1. Extract .mrpack
-                ZipFile.ExtractToDirectory(filePath, tempDir);
+                // 1. Extract .mrpack safely (Zip Slip guarded)
+                string tempRoot = Path.GetFullPath(tempDir) + Path.DirectorySeparatorChar;
+                using (var archive = ZipFile.OpenRead(filePath))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.Name)) continue;
+                        string outPath = Path.GetFullPath(Path.Combine(tempDir, entry.FullName));
+                        if (!outPath.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                        string? outDir = Path.GetDirectoryName(outPath);
+                        if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+                        entry.ExtractToFile(outPath, overwrite: true);
+                    }
+                }
 
                 // 2. Read modrinth.index.json
                 string indexFile = Path.Combine(tempDir, "modrinth.index.json");
@@ -89,43 +101,80 @@ namespace TsuruLauncher.Services.Ecosystem
                 
                 File.WriteAllText(Path.Combine(versionDir, $"{safeName}.json"), versionJson.ToString());
 
-                // 4. Download Files
+                // 4. Download Files (skip server-only entries, verify SHA-1, download in parallel with fallback URLs)
                 string modsDir = Path.Combine(versionDir, "mods");
                 Directory.CreateDirectory(modsDir);
 
                 var files = json["files"] as JArray;
                 if (files != null && files.Count > 0)
                 {
-                    int totalFiles = files.Count;
-                    int currentFile = 0;
+                    var itemsToDownload = new System.Collections.Generic.List<(string[] Urls, string DestPath, string? Sha1, string FileName)>();
+                    string versionRoot = Path.GetFullPath(versionDir) + Path.DirectorySeparatorChar;
 
                     foreach (var file in files)
                     {
-                         currentFile++;
-                         progress?.Report((double)currentFile / totalFiles); // 0..1, consistent with InstallFabricAsync
+                        // 跳过仅服务端模组，避免客户端启动崩溃
+                        string? clientEnv = file["env"]?["client"]?.ToString();
+                        if (string.Equals(clientEnv, "unsupported", StringComparison.OrdinalIgnoreCase))
+                            continue;
 
-                         string downloadUrl = file["downloads"]?[0]?.ToString() ?? "";
-                         string rawPath = file["path"]?.ToString() ?? "";
-                         if (string.IsNullOrEmpty(downloadUrl) || string.IsNullOrEmpty(rawPath)) continue;
+                        var urls = (file["downloads"] as JArray)?
+                            .Select(t => t?.ToString() ?? "")
+                            .Where(u => !string.IsNullOrWhiteSpace(u))
+                            .ToArray() ?? Array.Empty<string>();
+                        string rawPath = file["path"]?.ToString() ?? "";
+                        if (urls.Length == 0 || string.IsNullOrEmpty(rawPath)) continue;
 
-                         string fileName = Path.GetFileName(rawPath);
-                         status?.Report($"Downloading {fileName} ({currentFile}/{totalFiles})...");
+                        // Security: never allow pack-supplied paths to escape the version directory
+                        string safeRel = rawPath.Replace('\\', '/');
+                        string destPath = Path.GetFullPath(Path.Combine(versionDir, safeRel));
+                        if (!destPath.StartsWith(versionRoot, StringComparison.OrdinalIgnoreCase))
+                        {
+                            status?.Report($"跳过非法路径: {rawPath}");
+                            continue;
+                        }
 
-                         // Security: never allow pack-supplied paths to escape the version directory
-                         string safeRel = rawPath.Replace('\\', '/');
-                         string destPath = Path.GetFullPath(Path.Combine(versionDir, safeRel));
-                         string versionRoot = Path.GetFullPath(versionDir) + Path.DirectorySeparatorChar;
-                         if (!destPath.StartsWith(versionRoot, StringComparison.OrdinalIgnoreCase))
-                         {
-                             status?.Report($"跳过非法路径: {rawPath}");
-                             continue;
-                         }
-
-                         string? destDir = Path.GetDirectoryName(destPath);
-                         if (destDir != null && !Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
-
-                         await _downloadService.DownloadFileAsync(downloadUrl, destPath, null);
+                        string? sha1 = file["hashes"]?["sha1"]?.ToString();
+                        itemsToDownload.Add((urls, destPath, string.IsNullOrWhiteSpace(sha1) ? null : sha1, Path.GetFileName(rawPath)));
                     }
+
+                    int totalFiles = itemsToDownload.Count;
+                    int doneCount = 0;
+                    using var gate = new System.Threading.SemaphoreSlim(6);
+
+                    var dlTasks = itemsToDownload.Select(async item =>
+                    {
+                        await gate.WaitAsync().ConfigureAwait(false);
+                        try
+                        {
+                            string? destDir = Path.GetDirectoryName(item.DestPath);
+                            if (destDir != null) Directory.CreateDirectory(destDir);
+
+                            Exception? lastEx = null;
+                            bool ok = false;
+                            foreach (var u in item.Urls)
+                            {
+                                try
+                                {
+                                    await _downloadService.DownloadFileAsync(u, item.DestPath, item.Sha1).ConfigureAwait(false);
+                                    ok = true;
+                                    break;
+                                }
+                                catch (Exception ex) { lastEx = ex; }
+                            }
+                            if (!ok && lastEx != null) throw lastEx;
+
+                            int done = System.Threading.Interlocked.Increment(ref doneCount);
+                            progress?.Report(totalFiles > 0 ? (double)done / totalFiles : 1.0);
+                            status?.Report($"正在下载整合包文件 ({done}/{totalFiles})：{item.FileName}");
+                        }
+                        finally
+                        {
+                            gate.Release();
+                        }
+                    }).ToArray();
+
+                    await Task.WhenAll(dlTasks).ConfigureAwait(false);
                 }
 
                 // 5. Copy Overrides
@@ -220,8 +269,10 @@ namespace TsuruLauncher.Services.Ecosystem
                     foreach (var file in Directory.GetFiles(modsDir, "*.jar"))
                     {
                         // Calculate Hash (SHA1 for lookup, SHA512 for index)
-                        string sha1 = ComputeHash(file, System.Security.Cryptography.SHA1.Create());
-                        string sha512 = ComputeHash(file, System.Security.Cryptography.SHA512.Create());
+                        string sha1;
+                        string sha512;
+                        using (var h1 = System.Security.Cryptography.SHA1.Create()) sha1 = ComputeHash(file, h1);
+                        using (var h512 = System.Security.Cryptography.SHA512.Create()) sha512 = ComputeHash(file, h512);
 
                         // Lookup on Modrinth
                         var modInfo = await modrinthService.GetVersionByHashAsync(sha1);

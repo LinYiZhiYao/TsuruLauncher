@@ -119,8 +119,61 @@ namespace TsuruLauncher.Views
 
         private void OnDownloadViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName != nameof(DownloadViewModel.IsWizardOpen)) return;
-            ApplyWizardState((DataContext as DownloadViewModel)?.IsWizardOpen == true, animate: true);
+            if (DataContext is not DownloadViewModel vm) return;
+
+            if (e.PropertyName == nameof(DownloadViewModel.IsWizardOpen))
+            {
+                ApplyWizardState(vm.IsWizardOpen, animate: true);
+                return;
+            }
+
+            if (e.PropertyName == nameof(DownloadViewModel.IsInstallStage))
+            {
+                PlayWizardStageTransition(vm.IsInstallStage);
+                if (vm.IsInstallStage) AnimateInstallProgressFill(vm.DownloadProgress);
+                return;
+            }
+
+            if (e.PropertyName == nameof(DownloadViewModel.DownloadProgress))
+            {
+                AnimateInstallProgressFill(vm.DownloadProgress);
+            }
+        }
+
+        /// <summary>表单 ↔ 安装进度态切换：平滑交叉滑入 + 液态弹性微缩（不再硬切 Visibility）。</summary>
+        private void PlayWizardStageTransition(bool toInstall)
+        {
+            var entering = toInstall ? (FrameworkElement?)WizardInstallRoot : WizardFormRoot;
+            if (entering == null || !PageTransition.AnimationsEnabled) return;
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    PageTransition.PlayContentFadeIn(entering, staggerChildren: false,
+                        offsetY: toInstall ? 16 : -14, fromScale: 0.985);
+                }
+                catch { }
+            }), DispatcherPriority.Loaded);
+        }
+
+        /// <summary>液态进度条平滑宽度补间（180ms EaseOut）。</summary>
+        private void AnimateInstallProgressFill(double progress)
+        {
+            if (InstallProgressTrack == null || InstallProgressFill == null) return;
+            double trackW = InstallProgressTrack.ActualWidth;
+            if (trackW <= 1) return;
+
+            double targetW = Math.Clamp(progress, 0.0, 1.0) * trackW;
+            if (!PageTransition.AnimationsEnabled)
+            {
+                InstallProgressFill.BeginAnimation(FrameworkElement.WidthProperty, null);
+                InstallProgressFill.Width = targetW;
+                return;
+            }
+
+            var anim = new DoubleAnimation(targetW, DurationOf(180)) { EasingFunction = AxolotlMotion.EaseOut };
+            InstallProgressFill.BeginAnimation(FrameworkElement.WidthProperty, anim);
         }
 
         /// <summary>
@@ -250,7 +303,7 @@ namespace TsuruLauncher.Views
                 return;
             }
 
-            var panelEase = open ? AxolotlMotion.OvershootEase : AxolotlMotion.Ease;
+            var panelEase = open ? AxolotlMotion.LiquidSpringSnappy : AxolotlMotion.EaseOut;
             var dur = DurationOf(panelMs);
 
             DoubleAnimation? fade = null;

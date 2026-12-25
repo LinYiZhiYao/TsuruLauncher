@@ -65,20 +65,24 @@ namespace TsuruLauncher.Views
             }
         }
 
+        private void GoResources_Click(object sender, RoutedEventArgs e)
+        {
+            if (Application.Current.MainWindow is MainWindow mainWindow)
+                mainWindow.NavigateTo("resources");
+        }
+
         private void OpenFolder_Click(object sender, RoutedEventArgs e)
         {
-            var mainVM = Application.Current.MainWindow.DataContext as ViewModels.MainViewModel;
-            string gamePath = mainVM?.ConfigService.Settings.GamePath ?? ".minecraft";
-            string modsDir = Path.Combine(gamePath, "mods");
-            
-            if (!Directory.Exists(modsDir))
-            {
-                Directory.CreateDirectory(modsDir);
-            }
+            var mainVM = Application.Current?.MainWindow?.DataContext as ViewModels.MainViewModel;
+            string baseDir = !string.IsNullOrWhiteSpace(mainVM?.SelectedVersion?.GameDir)
+                ? mainVM.SelectedVersion.GameDir
+                : (mainVM?.ConfigService.Settings.GamePath ?? ".minecraft");
+            string modsDir = Path.Combine(baseDir, "mods");
 
             try
             {
-                System.Diagnostics.Process.Start("explorer.exe", modsDir);
+                Directory.CreateDirectory(modsDir);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", modsDir) { UseShellExecute = true });
             }
             catch { }
         }

@@ -55,8 +55,17 @@ namespace TsuruLauncher.Services
         public bool IsComplete { get; set; }
     }
 
+    internal sealed class FeaturedModsCachePayload
+    {
+        public List<ModProject> Trending { get; set; } = new();
+        public List<ModProject> Newest { get; set; } = new();
+    }
+
     public static class PreloadService
     {
+        private const string FeaturedCacheKey = "featured_mods_v1";
+        private static readonly TimeSpan FeaturedCacheTtl = TimeSpan.FromMinutes(15);
+
         private static readonly List<PreloadTask> _tasks = new();
         private static CancellationTokenSource? _cts;
         private static int _completedCount;
@@ -78,30 +87,76 @@ namespace TsuruLauncher.Services
             Register("VersionManifest", "正在获取版本列表", 2.0, async ct =>
             {
                 var manifestService = new VersionManifestService();
-                _cachedVersionList = await manifestService.GetVersionsAsync();
+                string src = "BMCLAPI";
+                try
+                {
+                    var configured = ConfigService.Instance.Settings.DownloadSource;
+                    if (!string.IsNullOrWhiteSpace(configured)) src = configured;
+                }
+                catch { }
+                _cachedVersionList = await manifestService.GetVersionsAsync(src);
             });
 
             Register("ResourceData", "正在加载资源数据", 3.0, async ct =>
             {
-                var modrinthService = new Ecosystem.ModrinthService();
-                var trendingTask = modrinthService.GetTrendingAsync(6);
-                var newestTask = modrinthService.GetNewestAsync(6);
-                await Task.WhenAll(trendingTask, newestTask);
-
-                _cachedTrendingMods = trendingTask.Result;
-                _cachedNewestMods = newestTask.Result;
-
-                var imageTasks = _cachedTrendingMods.Concat(_cachedNewestMods).Select(async mod =>
+                // SWR：先读本地磁盘缓存实现秒开，过期则在后台静默刷新，不阻塞开屏
+                if (DiskCacheService.TryReadJson<FeaturedModsCachePayload>(
+                    FeaturedCacheKey, FeaturedCacheTtl, out var cachedPayload, out bool isFresh) &&
+                    cachedPayload != null && cachedPayload.Trending.Count > 0)
                 {
-                    if (!string.IsNullOrEmpty(mod.IconUrl) && !ct.IsCancellationRequested)
+                    _cachedTrendingMods = cachedPayload.Trending;
+                    _cachedNewestMods = cachedPayload.Newest;
+
+                    await LoadIconsAsync(_cachedTrendingMods.Concat(_cachedNewestMods), ct).ConfigureAwait(false);
+
+                    if (!isFresh)
                     {
-                        var img = await ImageCache.GetOrLoadAsync(mod.IconUrl, 180);
-                        if (img != null && !ct.IsCancellationRequested)
-                            mod.IconImage = img;
+                        _ = Task.Run(() => RefreshFeaturedFromNetworkAsync(CancellationToken.None));
                     }
-                });
-                await Task.WhenAll(imageTasks);
+                    return;
+                }
+
+                await RefreshFeaturedFromNetworkAsync(ct).ConfigureAwait(false);
             });
+        }
+
+        private static async Task RefreshFeaturedFromNetworkAsync(CancellationToken ct)
+        {
+            var modrinthService = new Ecosystem.ModrinthService();
+            // 明确传 projectType: "mod"，避免热门/最新混入光影和整合包
+            var trendingTask = modrinthService.GetTrendingAsync(6, "mod", null, null, ct);
+            var newestTask = modrinthService.GetNewestAsync(6, "mod", null, null, ct);
+            await Task.WhenAll(trendingTask, newestTask).ConfigureAwait(false);
+
+            var trending = trendingTask.Result;
+            var newest = newestTask.Result;
+
+            if (trending.Count > 0 || newest.Count > 0)
+            {
+                _cachedTrendingMods = trending;
+                _cachedNewestMods = newest;
+                DiskCacheService.WriteJson(FeaturedCacheKey, new FeaturedModsCachePayload
+                {
+                    Trending = trending,
+                    Newest = newest
+                });
+
+                await LoadIconsAsync(trending.Concat(newest), ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task LoadIconsAsync(IEnumerable<ModProject> mods, CancellationToken ct)
+        {
+            var imageTasks = mods.Select(async mod =>
+            {
+                if (!string.IsNullOrEmpty(mod.IconUrl) && !ct.IsCancellationRequested)
+                {
+                    var img = await ImageCache.GetOrLoadAsync(mod.IconUrl, 180).ConfigureAwait(false);
+                    if (img != null && !ct.IsCancellationRequested)
+                        mod.IconImage = img;
+                }
+            });
+            await Task.WhenAll(imageTasks).ConfigureAwait(false);
         }
 
         public static System.Windows.Media.Imaging.BitmapImage LoadDefaultBackground()
@@ -149,7 +204,6 @@ namespace TsuruLauncher.Services
                 IsComplete = false
             });
 
-            // 所有预加载任务并行执行（版本清单与 Modrinth 热门资源不再串行排队，耗时减半）
             double doneWeight = 0;
             object progLock = new object();
 

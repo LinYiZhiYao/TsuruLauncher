@@ -1,110 +1,158 @@
 <Page x:Class="TsuruLauncher.Views.LoaderSelectionPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:anim="clr-namespace:TsuruLauncher.Services.Animation"
-        xmlns:motion="clr-namespace:TsuruLauncher.Services.Animation"
-      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
-      xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+      xmlns:anim="clr-namespace:TsuruLauncher.Services.Animation"
+      xmlns:motion="clr-namespace:TsuruLauncher.Services.Animation"
+      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+      xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
       xmlns:conv="clr-namespace:TsuruLauncher.Converters"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-      mc:Ignorable="d" 
-      d:DesignHeight="700" d:DesignWidth="800"
-      Title="LoaderSelectionPage">
+      mc:Ignorable="d"
+      d:DesignHeight="700" d:DesignWidth="860"
+      Title="安装加载器"
+      Background="Transparent">
 
     <Page.Resources>
-        <conv:ExpandIconConverter x:Key="ExpandIconConverter"/>
         <conv:BoolToAngleConverter x:Key="BoolToAngleConverter"/>
         <conv:StepDotBrushConverter x:Key="StepDotBrushConverter"/>
-        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
-        <conv:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter"/>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <conv:InverseBoolConverter x:Key="InverseBoolConverter"/>
-
-        <!-- ⚠ 这个页面有 12 处 {StaticResource EaseOutCubic}，但之前**没有定义** ——
-             打开「加载器选择」页时每处都会抛
-             “无法找到名为 EaseOutCubic 的资源”，导致整页模板化失败。
-             而这一页正是「新建实例 → 选加载器」的必经环节。
-             定义方式与 DownloadPage / SkinPage / DownloadManagerPage 保持一致。 -->
         <x:Static x:Key="EaseOutCubic" Member="anim:AxolotlMotion.EaseOut"/>
 
+        <!-- 美西螈 × iOS 26 液态玻璃加载器抽屉卡片 -->
+        <Style x:Key="LoaderAccordionCard" TargetType="Border">
+            <Setter Property="CornerRadius" Value="18"/>
+            <Setter Property="Background" Value="{DynamicResource GlassLightBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="anim:LiquidGlassAssist.EnableSpecular" Value="True"/>
+            <Setter Property="anim:LiquidGlassAssist.SpecularIntensity" Value="0.65"/>
+            <Setter Property="anim:LiquidGlassAssist.SpecularRadius" Value="190"/>
+            <Setter Property="motion:MotionAssist.HoverTintBrush" Value="{DynamicResource GlassHoverBrush}"/>
+            <Setter Property="motion:MotionAssist.HoverTintBorderBrush" Value="{DynamicResource GlassBorderHoverBrush}"/>
+        </Style>
+
+        <!-- 抽屉内小搜索框（无重框） -->
+        <Style x:Key="DrawerSearchBox" TargetType="TextBox">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource Surface3Brush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Grid>
+                            <Border CornerRadius="9"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"/>
+                            <TextBlock x:Name="Hint" Text="{TemplateBinding Tag}" Margin="{TemplateBinding Padding}"
+                                       VerticalAlignment="Center" IsHitTestVisible="False"
+                                       FontSize="11.5" Foreground="{DynamicResource TextDimBrush}" Visibility="Collapsed"/>
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter TargetName="Hint" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 极简行选择列表（零虚线焦点框、Fluent 圆点高亮） -->
         <Style x:Key="LoaderListBox" TargetType="ListBox">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="0"/>
-            <Setter Property="Margin" Value="0"/>
             <Setter Property="SelectionMode" Value="Single"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBox">
-                        <ItemsPresenter/>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
             <Setter Property="ItemContainerStyle">
                 <Setter.Value>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="Background" Value="Transparent"/>
-                        <Setter Property="Padding" Value="14,6,12,6"/>
-                        <Setter Property="Margin" Value="0"/>
+                        <Setter Property="Padding" Value="12,8"/>
+                        <Setter Property="Margin" Value="0,1"/>
                         <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
                                     <Grid>
-                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="10"/>
-
-                                        <!-- 悬停高亮：叠加层动画（遵循主题玻璃画刷，浅/深模式都清晰） -->
                                         <Border x:Name="HoverBd" CornerRadius="10" Background="{DynamicResource GlassHoverBrush}"
                                                 Opacity="0" IsHitTestVisible="False"/>
+                                        <Border x:Name="SelBd" CornerRadius="10" Background="{DynamicResource AccentGlassLightBrush}"
+                                                BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
+                                                Opacity="0" IsHitTestVisible="False"/>
+                                        <Grid Margin="{TemplateBinding Padding}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
 
-                                        <StackPanel Orientation="Horizontal" Margin="{TemplateBinding Padding}">
-                                            <!-- ⚠ 圆点和版本号都要变色（还是共享画刷，做不了 Color 动画），
-                                                 叠两层交叉淡入。 -->
-                                            <Grid Margin="0,0,8,0" VerticalAlignment="Center">
-                                                <TextBlock x:Name="DotNormal" Text="○" FontSize="12"
-                                                           Foreground="{DynamicResource TextTertiaryBrush}"/>
-                                                <TextBlock x:Name="DotChecked" Text="●" FontSize="12" Opacity="0"
-                                                           Foreground="{DynamicResource AccentBrush}"/>
+                                            <!-- 圆形单选指示点 -->
+                                            <Grid Grid.Column="0" Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                <Ellipse x:Name="DotIdle" Stroke="{DynamicResource TextDimBrush}" StrokeThickness="1.5" Fill="Transparent"/>
+                                                <Ellipse x:Name="DotActive" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.5" Fill="{DynamicResource AccentBrush}" Opacity="0"/>
+                                                <ui:SymbolIcon x:Name="DotCheck" Symbol="Checkmark24" FontSize="9" Foreground="White" Opacity="0"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Grid>
 
-                                            <Grid VerticalAlignment="Center">
-                                                <TextBlock x:Name="VerNormal" Text="{Binding Version}" FontSize="13"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                <TextBlock x:Name="VerChecked" Text="{Binding Version}" FontSize="13" Opacity="0"
-                                                           Foreground="{DynamicResource AccentBrush}"/>
+                                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock x:Name="VerIdle" Text="{Binding Version}" FontSize="13" FontWeight="Medium"
+                                                           FontFamily="Consolas, Microsoft YaHei UI"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                <TextBlock x:Name="VerActive" Text="{Binding Version}" FontSize="13" FontWeight="SemiBold"
+                                                           FontFamily="Consolas, Microsoft YaHei UI"
+                                                           Foreground="{DynamicResource AccentBrush}" Opacity="0"/>
                                             </Grid>
 
-                                            <TextBlock Text="{Binding Type}" FontSize="11" Margin="8,0,0,0"
-                                                       VerticalAlignment="Center" Foreground="{DynamicResource TextTertiaryBrush}"
-                                                       x:Name="TypeTag"/>
-                                        </StackPanel>
+                                            <TextBlock Grid.Column="2" Text="{Binding Date}" FontSize="11" Margin="10,0,8,0"
+                                                       VerticalAlignment="Center" FontFamily="Consolas, Microsoft YaHei UI"
+                                                       Foreground="{DynamicResource TextDimBrush}"/>
+
+                                            <Border Grid.Column="3" CornerRadius="6" Padding="7,2" VerticalAlignment="Center"
+                                                    Background="{DynamicResource Surface4Brush}">
+                                                <TextBlock Text="{Binding Type}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            </Border>
+                                        </Grid>
                                     </Grid>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsSelected" Value="True">
                                             <Trigger.EnterActions>
                                                 <BeginStoryboard>
                                                     <Storyboard>
-                                                        <DoubleAnimation Storyboard.TargetName="DotChecked" Storyboard.TargetProperty="Opacity"
-                                                                         To="1" Duration="0:0:0.16" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
-                                                        <DoubleAnimation Storyboard.TargetName="DotNormal" Storyboard.TargetProperty="Opacity"
-                                                                         To="0" Duration="0:0:0.14" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
-                                                        <DoubleAnimation Storyboard.TargetName="VerChecked" Storyboard.TargetProperty="Opacity"
-                                                                         To="1" Duration="0:0:0.16" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
-                                                        <DoubleAnimation Storyboard.TargetName="VerNormal" Storyboard.TargetProperty="Opacity"
-                                                                         To="0" Duration="0:0:0.14" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
+                                                        <DoubleAnimation Storyboard.TargetName="SelBd" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
+                                                        <DoubleAnimation Storyboard.TargetName="DotActive" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
+                                                        <DoubleAnimation Storyboard.TargetName="DotCheck" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
+                                                        <DoubleAnimation Storyboard.TargetName="DotIdle" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                                        <DoubleAnimation Storyboard.TargetName="VerActive" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16"/>
+                                                        <DoubleAnimation Storyboard.TargetName="VerIdle" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
                                                     </Storyboard>
                                                 </BeginStoryboard>
                                             </Trigger.EnterActions>
                                             <Trigger.ExitActions>
                                                 <BeginStoryboard>
                                                     <Storyboard>
-                                                        <DoubleAnimation Storyboard.TargetName="DotChecked" Storyboard.TargetProperty="Opacity"
-                                                                         To="0" Duration="0:0:0.14" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
-                                                        <DoubleAnimation Storyboard.TargetName="DotNormal" Storyboard.TargetProperty="Opacity"
-                                                                         To="1" Duration="0:0:0.14" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
-                                                        <DoubleAnimation Storyboard.TargetName="VerChecked" Storyboard.TargetProperty="Opacity"
-                                                                         To="0" Duration="0:0:0.14" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
-                                                        <DoubleAnimation Storyboard.TargetName="VerNormal" Storyboard.TargetProperty="Opacity"
-                                                                         To="1" Duration="0:0:0.14" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
+                                                        <DoubleAnimation Storyboard.TargetName="SelBd" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14"/>
+                                                        <DoubleAnimation Storyboard.TargetName="DotActive" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14"/>
+                                                        <DoubleAnimation Storyboard.TargetName="DotCheck" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                                        <DoubleAnimation Storyboard.TargetName="DotIdle" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.14"/>
+                                                        <DoubleAnimation Storyboard.TargetName="VerActive" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14"/>
+                                                        <DoubleAnimation Storyboard.TargetName="VerIdle" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.14"/>
                                                     </Storyboard>
                                                 </BeginStoryboard>
                                             </Trigger.ExitActions>
@@ -113,16 +161,14 @@
                                             <Trigger.EnterActions>
                                                 <BeginStoryboard>
                                                     <Storyboard>
-                                                        <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity"
-                                                                         To="1" Duration="0:0:0.14" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
+                                                        <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.14"/>
                                                     </Storyboard>
                                                 </BeginStoryboard>
                                             </Trigger.EnterActions>
                                             <Trigger.ExitActions>
                                                 <BeginStoryboard>
                                                     <Storyboard>
-                                                        <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity"
-                                                                         To="0" Duration="0:0:0.12" EasingFunction="{x:Static motion:AxolotlMotion.EaseOut}"/>
+                                                        <DoubleAnimation Storyboard.TargetName="HoverBd" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
                                                     </Storyboard>
                                                 </BeginStoryboard>
                                             </Trigger.ExitActions>
@@ -135,7 +181,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-
     </Page.Resources>
 
     <Grid Background="Transparent">
@@ -145,471 +190,331 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Border Grid.Row="0" Margin="20,20,20,16">
-            <DockPanel LastChildFill="True">
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                    <Button Content="←" Style="{StaticResource iOS26.CapsuleButton}"
-                            Foreground="{DynamicResource TextSecondaryBrush}" Background="{DynamicResource Surface4Brush}"
-                            Width="36" Height="36" Padding="0"
-                            Click="Back_Click" ToolTip="返回">
-                        <Button.ContentTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="←" FontSize="18" FontWeight="Bold"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </DataTemplate>
-                        </Button.ContentTemplate>
+        <!-- ══════ 顶栏（美西螈极简面包屑 + 1px 发丝底线） ══════ -->
+        <Border Grid.Row="0" Padding="24,18,24,16"
+                BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,0,0,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Click="Back_Click" Width="34" Height="34" Padding="0" Cursor="Hand"
+                            FocusVisualStyle="{x:Null}" ToolTip="返回">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Grid>
+                                    <Border CornerRadius="17" Background="{DynamicResource Surface3Brush}"
+                                            BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"/>
+                                    <Border x:Name="Hov" CornerRadius="17" Opacity="0" Background="{DynamicResource GlassHoverBrush}"/>
+                                    <ui:SymbolIcon Symbol="ArrowLeft24" FontSize="15" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Grid>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Hov" Property="Opacity" Value="1"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
                     </Button>
 
-                    <Border Width="40" Height="40" CornerRadius="12" Margin="14,0,12,0"
-                            Background="{DynamicResource Surface4Brush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
-                        <TextBlock Text="⛏️" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Border Width="42" Height="42" CornerRadius="13" Margin="14,0,12,0"
+                            Background="{DynamicResource AccentGlassMediumBrush}"
+                            BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1">
+                        <ui:SymbolIcon Symbol="Cube24" FontSize="22" Foreground="{DynamicResource AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
 
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding McVersion}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                        <TextBlock Text="{DynamicResource LoaderSelect_Subtitle}" FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,2,0,0"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Minecraft " FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding McVersion}" FontSize="20" FontWeight="Bold"
+                                       FontFamily="Consolas, Microsoft YaHei UI"
+                                       Foreground="{DynamicResource AccentBrush}"/>
+                        </StackPanel>
+                        <TextBlock Text="选择模组加载器（可留空直接安装纯原版）" FontSize="12" Margin="0,2,0,0"
+                                   Foreground="{DynamicResource TextTertiaryBrush}"/>
                     </StackPanel>
                 </StackPanel>
-            </DockPanel>
+
+                <!-- 当前选择状态丸 + 重置为原版 -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border CornerRadius="12" Padding="12,6"
+                            Background="{DynamicResource Surface3Brush}"
+                            BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="CheckmarkCircle24" FontSize="14" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource AccentBrush}"/>
+                            <TextBlock Text="{Binding ActiveSelectionSummary}" FontSize="12" FontWeight="SemiBold"
+                                       Margin="7,0,0,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        </StackPanel>
+                    </Border>
+                    <Button Content="恢复原版" Margin="8,0,0,0" Height="30" Padding="11,0" FontSize="11.5"
+                            Style="{StaticResource iOS26.SecondaryButton}" FocusVisualStyle="{x:Null}"
+                            Visibility="{Binding HasLoaderSelected, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding ClearLoaderSelectionCommand}"/>
+                </StackPanel>
+            </Grid>
         </Border>
 
-        <!-- Loader List -->
-        <ScrollViewer Grid.Row="1" Padding="20,8,20,0" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="LoaderPanel">
+        <!-- ══════ 加载器手风琴列表 ══════ -->
+        <ScrollViewer Grid.Row="1" Padding="24,18,24,12" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="LoaderPanel" MaxWidth="820" HorizontalAlignment="Stretch">
 
-                <!-- Forge -->
-                <Border CornerRadius="16" Background="{DynamicResource Surface3Brush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                        Margin="0,0,0,10">
-                    <Grid>
-                            <!-- 悬停 / 展开高亮：动画 Opacity，不做颜色硬切 -->
-                            <Border CornerRadius="16" Background="{DynamicResource Surface4Brush}" Opacity="0"
-                                    IsHitTestVisible="False">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Trigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1"
-                                                                             Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.EnterActions>
-                                                <Trigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0"
-                                                                             Duration="0:0:0.14" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.ExitActions>
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-
-                            <Border CornerRadius="16" Background="{DynamicResource Surface4Brush}"
-                                    BorderBrush="{DynamicResource AccentGlassMediumBrush}" BorderThickness="1"
-                                    Opacity="0" IsHitTestVisible="False">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ForgeExpanded}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1"
-                                                                             Duration="0:0:0.2" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0"
-                                                                             Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-
-                            <StackPanel>
-                        <Button Command="{Binding ToggleForgeCommand}" HorizontalAlignment="Stretch"
-                                Style="{x:Null}" Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                Padding="0" Margin="0">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <ContentPresenter/>
-                                </ControlTemplate>
-                            </Button.Template>
-                            <Grid Margin="18,16,18,14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal" Grid.Column="0">
-                                    <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource AccentGlassMediumBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
-                                        <ui:SymbolIcon Symbol="Wrench24" FontSize="17" Foreground="{DynamicResource AccentBrush}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Forge" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,1,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsForgeLoading}" Value="True">
-                                                            <Setter Property="Text" Value="获取中..."/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding ForgeVersions.Count}" Value="0">
-                                                            <Setter Property="Text" Value="不可用"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding ForgeSelectedVersion}" Value="">
-                                                            <Setter Property="Text" Value="可以添加"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                    <Setter Property="Text" Value="{Binding ForgeSelectedVersion}"/>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="获取中…" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"
-                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
-                                    <TextBlock Text="{Binding ForgeExpanded, Converter={StaticResource ExpandIconConverter}}"
-                                               FontSize="13" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center">
-                                        <TextBlock.RenderTransform>
-                                            <RotateTransform Angle="{Binding ForgeExpanded, Converter={StaticResource BoolToAngleConverter}}"/>
-                                        </TextBlock.RenderTransform>
-                                    </TextBlock>
-                                </StackPanel>
-                            </Grid>
-                        </Button>
-
-                        <!-- ⚠ 展开/收起不能用 Visibility 绑定（硬切）。改成 ClipToBounds + MaxHeight，
-                 由 code-behind 按**实测高度**做动画（见 AnimateExpandPanel）。 -->
-                        <Grid x:Name="ForgeExpandPanel" ClipToBounds="True" MaxHeight="0"
-                              RenderTransformOrigin="0.5,0">
-                            <Grid.RenderTransform>
-                                <TransformGroup>
-                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
-                                    <TranslateTransform X="0" Y="0"/>
-                                </TransformGroup>
-                            </Grid.RenderTransform>
-                            <Border BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,1,0,0" Padding="4,8,4,8">
-                                <ListBox ItemsSource="{Binding ForgeVersions}"
-                                         SelectedItem="{Binding SelectedForgeItem}"
-                                         Style="{StaticResource LoaderListBox}"/>
-                            </Border>
-                        </Grid>
-                    </StackPanel>
-                        </Grid>
-                </Border>
-
-                <!-- Fabric -->
-                <Border CornerRadius="16" Background="{DynamicResource Surface3Brush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                        Margin="0,0,0,10">
-                    <Grid>
-                            <!-- 悬停 / 展开高亮：动画 Opacity，不做颜色硬切 -->
-                            <Border CornerRadius="16" Background="{DynamicResource Surface4Brush}" Opacity="0"
-                                    IsHitTestVisible="False">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Trigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1"
-                                                                             Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.EnterActions>
-                                                <Trigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0"
-                                                                             Duration="0:0:0.14" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.ExitActions>
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-
-                            <Border CornerRadius="16" Background="{DynamicResource Surface4Brush}"
-                                    BorderBrush="{DynamicResource AccentGlassMediumBrush}" BorderThickness="1"
-                                    Opacity="0" IsHitTestVisible="False">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding FabricExpanded}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1"
-                                                                             Duration="0:0:0.2" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0"
-                                                                             Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
-
-                            <StackPanel>
+                <!-- 1. Fabric（现代轻量，放首位更符合 1.14+ 生态习惯） -->
+                <Border Style="{StaticResource LoaderAccordionCard}">
+                    <StackPanel>
                         <Button Command="{Binding ToggleFabricCommand}" HorizontalAlignment="Stretch"
                                 Style="{x:Null}" Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                Padding="0" Margin="0">
+                                FocusVisualStyle="{x:Null}" Padding="0">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <ContentPresenter/>
                                 </ControlTemplate>
                             </Button.Template>
-                            <Grid Margin="18,16,18,14">
+                            <Grid Margin="18,16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" Grid.Column="0">
-                                    <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource AccentGlassMediumBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
-                                        <ui:SymbolIcon Symbol="DesignIdeas24" FontSize="17" Foreground="{DynamicResource AccentBrush}"
+                                    <Border Width="40" Height="40" CornerRadius="11" Margin="0,0,14,0" VerticalAlignment="Center"
+                                            Background="{DynamicResource AccentGlassMediumBrush}"
+                                            BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1">
+                                        <ui:SymbolIcon Symbol="DesignIdeas24" FontSize="19" Foreground="{DynamicResource AccentBrush}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Fabric" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,1,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsFabricLoading}" Value="True">
-                                                            <Setter Property="Text" Value="获取中..."/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding FabricVersions.Count}" Value="0">
-                                                            <Setter Property="Text" Value="不可用"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding FabricSelectedVersion}" Value="">
-                                                            <Setter Property="Text" Value="可以添加"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                    <Setter Property="Text" Value="{Binding FabricSelectedVersion}"/>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Fabric" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                            <Border CornerRadius="6" Padding="6,1.5" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                    Background="{DynamicResource AccentGlassLightBrush}">
+                                                <TextBlock Text="推荐" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding FabricSubtitle}" FontSize="12" Margin="0,2,0,0"
+                                                   Foreground="{DynamicResource TextTertiaryBrush}"/>
                                     </StackPanel>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="获取中…" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"
-                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
-                                    <TextBlock Text="{Binding FabricExpanded, Converter={StaticResource ExpandIconConverter}}"
-                                               FontSize="13" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center">
-                                        <TextBlock.RenderTransform>
+                                    <Border CornerRadius="8" Padding="8,3" Margin="0,0,10,0"
+                                            Background="{DynamicResource Surface4Brush}"
+                                            Visibility="{Binding IsFabricLoading, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="加载中…" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
+                                    <ui:SymbolIcon Symbol="ChevronDown24" FontSize="15" Foreground="{DynamicResource TextTertiaryBrush}"
+                                                   VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                        <ui:SymbolIcon.RenderTransform>
                                             <RotateTransform Angle="{Binding FabricExpanded, Converter={StaticResource BoolToAngleConverter}}"/>
-                                        </TextBlock.RenderTransform>
-                                    </TextBlock>
+                                        </ui:SymbolIcon.RenderTransform>
+                                    </ui:SymbolIcon>
                                 </StackPanel>
                             </Grid>
                         </Button>
 
-                        <!-- ⚠ 展开/收起不能用 Visibility 绑定（硬切）。改成 ClipToBounds + MaxHeight，
-                 由 code-behind 按**实测高度**做动画（见 AnimateExpandPanel）。 -->
-                        <Grid x:Name="FabricExpandPanel" ClipToBounds="True" MaxHeight="0"
-                              RenderTransformOrigin="0.5,0">
+                        <Grid x:Name="FabricExpandPanel" ClipToBounds="True" MaxHeight="0" RenderTransformOrigin="0.5,0">
                             <Grid.RenderTransform>
                                 <TransformGroup>
-                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
-                                    <TranslateTransform X="0" Y="0"/>
+                                    <ScaleTransform/>
+                                    <TranslateTransform/>
                                 </TransformGroup>
                             </Grid.RenderTransform>
-                            <Border BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,1,0,0" Padding="4,8,4,8">
-                                <ListBox ItemsSource="{Binding FabricVersions}"
-                                         SelectedItem="{Binding SelectedFabricItem}"
-                                         Style="{StaticResource LoaderListBox}"/>
+                            <Border BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,1,0,0" Padding="14,12,14,12">
+                                <StackPanel>
+                                    <TextBox Style="{StaticResource DrawerSearchBox}" Margin="0,0,0,8"
+                                             Tag="筛选 Fabric 版本号…"
+                                             Text="{Binding FabricFilterText, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Text="没有匹配的 Fabric 版本" FontSize="12" HorizontalAlignment="Center" Margin="0,10"
+                                               Foreground="{DynamicResource TextTertiaryBrush}"
+                                               Visibility="{Binding IsFabricEmpty, Converter={StaticResource BoolToVis}}"/>
+                                    <ListBox MaxHeight="220" ItemsSource="{Binding FilteredFabricVersions}"
+                                             SelectedItem="{Binding SelectedFabricItem}"
+                                             Style="{StaticResource LoaderListBox}"/>
+                                </StackPanel>
                             </Border>
                         </Grid>
                     </StackPanel>
-                        </Grid>
                 </Border>
 
-                <!-- OptiFine -->
-                <Border CornerRadius="16" Background="{DynamicResource Surface3Brush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
-                        Margin="0,0,0,10">
-                    <Grid>
-                            <!-- 悬停 / 展开高亮：动画 Opacity，不做颜色硬切 -->
-                            <Border CornerRadius="16" Background="{DynamicResource Surface4Brush}" Opacity="0"
-                                    IsHitTestVisible="False">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Trigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1"
-                                                                             Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.EnterActions>
-                                                <Trigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0"
-                                                                             Duration="0:0:0.14" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.ExitActions>
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                            </Border>
+                <!-- 2. Forge -->
+                <Border Style="{StaticResource LoaderAccordionCard}">
+                    <StackPanel>
+                        <Button Command="{Binding ToggleForgeCommand}" HorizontalAlignment="Stretch"
+                                Style="{x:Null}" Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                FocusVisualStyle="{x:Null}" Padding="0">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <ContentPresenter/>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <Grid Margin="18,16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Grid.Column="0">
+                                    <Border Width="40" Height="40" CornerRadius="11" Margin="0,0,14,0" VerticalAlignment="Center"
+                                            Background="{DynamicResource Surface4Brush}"
+                                            BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
+                                        <ui:SymbolIcon Symbol="Wrench24" FontSize="19" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Forge" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding ForgeSubtitle}" FontSize="12" Margin="0,2,0,0"
+                                                   Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center">
+                                    <Border CornerRadius="8" Padding="8,3" Margin="0,0,10,0"
+                                            Background="{DynamicResource Surface4Brush}"
+                                            Visibility="{Binding IsForgeLoading, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="加载中…" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
+                                    <ui:SymbolIcon Symbol="ChevronDown24" FontSize="15" Foreground="{DynamicResource TextTertiaryBrush}"
+                                                   VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                        <ui:SymbolIcon.RenderTransform>
+                                            <RotateTransform Angle="{Binding ForgeExpanded, Converter={StaticResource BoolToAngleConverter}}"/>
+                                        </ui:SymbolIcon.RenderTransform>
+                                    </ui:SymbolIcon>
+                                </StackPanel>
+                            </Grid>
+                        </Button>
 
-                            <Border CornerRadius="16" Background="{DynamicResource Surface4Brush}"
-                                    BorderBrush="{DynamicResource AccentGlassMediumBrush}" BorderThickness="1"
-                                    Opacity="0" IsHitTestVisible="False">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding OptifineExpanded}" Value="True">
-                                                <DataTrigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1"
-                                                                             Duration="0:0:0.2" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.EnterActions>
-                                                <DataTrigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0"
-                                                                             Duration="0:0:0.16" EasingFunction="{StaticResource EaseOutCubic}"/>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </DataTrigger.ExitActions>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
+                        <Grid x:Name="ForgeExpandPanel" ClipToBounds="True" MaxHeight="0" RenderTransformOrigin="0.5,0">
+                            <Grid.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform/>
+                                    <TranslateTransform/>
+                                </TransformGroup>
+                            </Grid.RenderTransform>
+                            <Border BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,1,0,0" Padding="14,12,14,12">
+                                <StackPanel>
+                                    <TextBox Style="{StaticResource DrawerSearchBox}" Margin="0,0,0,8"
+                                             Tag="筛选 Forge 版本号…"
+                                             Text="{Binding ForgeFilterText, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Text="没有匹配的 Forge 版本" FontSize="12" HorizontalAlignment="Center" Margin="0,10"
+                                               Foreground="{DynamicResource TextTertiaryBrush}"
+                                               Visibility="{Binding IsForgeEmpty, Converter={StaticResource BoolToVis}}"/>
+                                    <ListBox MaxHeight="220" ItemsSource="{Binding FilteredForgeVersions}"
+                                             SelectedItem="{Binding SelectedForgeItem}"
+                                             Style="{StaticResource LoaderListBox}"/>
+                                </StackPanel>
                             </Border>
+                        </Grid>
+                    </StackPanel>
+                </Border>
 
-                            <StackPanel>
+                <!-- 3. OptiFine -->
+                <Border Style="{StaticResource LoaderAccordionCard}">
+                    <StackPanel>
                         <Button Command="{Binding ToggleOptifineCommand}" HorizontalAlignment="Stretch"
                                 Style="{x:Null}" Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                Padding="0" Margin="0">
+                                FocusVisualStyle="{x:Null}" Padding="0">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <ContentPresenter/>
                                 </ControlTemplate>
                             </Button.Template>
-                            <Grid Margin="18,16,18,14">
+                            <Grid Margin="18,16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" Grid.Column="0">
-                                    <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource AccentGlassMediumBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
-                                        <ui:SymbolIcon Symbol="Sparkle24" FontSize="17" Foreground="{DynamicResource AccentBrush}"
+                                    <Border Width="40" Height="40" CornerRadius="11" Margin="0,0,14,0" VerticalAlignment="Center"
+                                            Background="{DynamicResource Surface4Brush}"
+                                            BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
+                                        <ui:SymbolIcon Symbol="Sparkle24" FontSize="19" Foreground="{DynamicResource TextPrimaryBrush}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="OptiFine" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,1,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsOptifineLoading}" Value="True">
-                                                            <Setter Property="Text" Value="获取中..."/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding OptiFineVersions.Count}" Value="0">
-                                                            <Setter Property="Text" Value="不可用"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding OptifineSelectedVersion}" Value="">
-                                                            <Setter Property="Text" Value="可以添加"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                    <Setter Property="Text" Value="{Binding OptifineSelectedVersion}"/>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
+                                        <TextBlock Text="OptiFine" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding OptifineSubtitle}" FontSize="12" Margin="0,2,0,0"
+                                                   Foreground="{DynamicResource TextTertiaryBrush}"/>
                                     </StackPanel>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="获取中…" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"
-                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
-                                    <TextBlock Text="{Binding OptifineExpanded, Converter={StaticResource ExpandIconConverter}}"
-                                               FontSize="13" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center">
-                                        <TextBlock.RenderTransform>
+                                    <Border CornerRadius="8" Padding="8,3" Margin="0,0,10,0"
+                                            Background="{DynamicResource Surface4Brush}"
+                                            Visibility="{Binding IsOptifineLoading, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="加载中…" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
+                                    <ui:SymbolIcon Symbol="ChevronDown24" FontSize="15" Foreground="{DynamicResource TextTertiaryBrush}"
+                                                   VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                        <ui:SymbolIcon.RenderTransform>
                                             <RotateTransform Angle="{Binding OptifineExpanded, Converter={StaticResource BoolToAngleConverter}}"/>
-                                        </TextBlock.RenderTransform>
-                                    </TextBlock>
+                                        </ui:SymbolIcon.RenderTransform>
+                                    </ui:SymbolIcon>
                                 </StackPanel>
                             </Grid>
                         </Button>
 
-                        <!-- ⚠ 展开/收起不能用 Visibility 绑定（硬切）。改成 ClipToBounds + MaxHeight，
-                 由 code-behind 按**实测高度**做动画（见 AnimateExpandPanel）。 -->
-                        <Grid x:Name="OptifineExpandPanel" ClipToBounds="True" MaxHeight="0"
-                              RenderTransformOrigin="0.5,0">
+                        <Grid x:Name="OptifineExpandPanel" ClipToBounds="True" MaxHeight="0" RenderTransformOrigin="0.5,0">
                             <Grid.RenderTransform>
                                 <TransformGroup>
-                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
-                                    <TranslateTransform X="0" Y="0"/>
+                                    <ScaleTransform/>
+                                    <TranslateTransform/>
                                 </TransformGroup>
                             </Grid.RenderTransform>
-                            <Border BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,1,0,0" Padding="4,8,4,8">
-                                <ListBox ItemsSource="{Binding OptiFineVersions}"
-                                         SelectedItem="{Binding SelectedOptifineItem}"
-                                         Style="{StaticResource LoaderListBox}"/>
+                            <Border BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,1,0,0" Padding="14,12,14,12">
+                                <StackPanel>
+                                    <TextBox Style="{StaticResource DrawerSearchBox}" Margin="0,0,0,8"
+                                             Tag="筛选 OptiFine 版本号…"
+                                             Text="{Binding OptifineFilterText, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Text="没有匹配的 OptiFine 版本" FontSize="12" HorizontalAlignment="Center" Margin="0,10"
+                                               Foreground="{DynamicResource TextTertiaryBrush}"
+                                               Visibility="{Binding IsOptifineEmpty, Converter={StaticResource BoolToVis}}"/>
+                                    <ListBox MaxHeight="220" ItemsSource="{Binding FilteredOptiFineVersions}"
+                                             SelectedItem="{Binding SelectedOptifineItem}"
+                                             Style="{StaticResource LoaderListBox}"/>
+                                </StackPanel>
                             </Border>
                         </Grid>
                     </StackPanel>
-                        </Grid>
                 </Border>
-
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Bottom Action Bar -->
-        <Border Grid.Row="2" Margin="20,14,20,16">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
-                    <Button Content="📥 开始下载"
-                            Style="{StaticResource iOS26.CapsuleButton}"
-                            Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource AccentBrush}"
-                            Height="44" FontSize="15" FontWeight="SemiBold"
-                            Padding="28,0" MinWidth="160"
-                            Command="{Binding StartDownloadCommand}"
-                            IsEnabled="{Binding IsDownloading, Converter={StaticResource InverseBoolConverter}}"/>
+        <!-- ══════ 底部操作栏（1px 顶发丝线） ══════ -->
+        <Border Grid.Row="2" Padding="24,14,24,16"
+                BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="Info24" FontSize="14" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="安装完成后将自动刷新实例库，并支持一键进入模组管理。" FontSize="12" Margin="7,0,0,0"
+                               VerticalAlignment="Center" Foreground="{DynamicResource TextTertiaryBrush}"/>
                 </StackPanel>
-            </DockPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Content="返回" Margin="0,0,10,0" Height="38" Padding="16,0"
+                            Style="{StaticResource iOS26.SecondaryButton}" FocusVisualStyle="{x:Null}"
+                            Click="Back_Click"/>
+                    <Button Height="38" Padding="22,0" FontSize="13.5"
+                            Style="{StaticResource iOS26.CapsuleButtonBrand}" FocusVisualStyle="{x:Null}"
+                            Command="{Binding StartDownloadCommand}"
+                            IsEnabled="{Binding IsDownloading, Converter={StaticResource InverseBoolConverter}}">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="15" VerticalAlignment="Center"/>
+                            <TextBlock Text="开始安装" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
         </Border>
 
-        <!-- Download Progress Capsule -->
+        <!-- ══════ 液态玻璃浮动安装进度胶囊 ══════ -->
         <Border x:Name="DownloadCapsule" Grid.RowSpan="3" Panel.ZIndex="100"
-                VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                Margin="0,0,0,70"
-                Opacity="0"
-                CornerRadius="14" Background="{DynamicResource SurfaceFloatingBrush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1" Padding="16,10">
+                VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,76"
+                Opacity="0" IsHitTestVisible="{Binding IsDownloading}"
+                CornerRadius="18" Background="{DynamicResource BackgroundBrush}"
+                BorderBrush="{DynamicResource LiquidPillBorderBrush}" BorderThickness="1.2">
             <Border.Style>
                 <Style TargetType="Border">
                     <Style.Triggers>
@@ -618,7 +523,7 @@
                                 <BeginStoryboard>
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetProperty="Opacity"
-                                                         From="0" To="1" Duration="0:0:0.18" EasingFunction="{x:Static anim:AxolotlMotion.EaseOut}"/>
+                                                         To="1" Duration="0:0:0.20" EasingFunction="{StaticResource EaseOutCubic}"/>
                                     </Storyboard>
                                 </BeginStoryboard>
                             </DataTrigger.EnterActions>
@@ -626,8 +531,7 @@
                                 <BeginStoryboard>
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetProperty="Opacity"
-                                                         From="1" To="0" Duration="0:0:0.4"
-                                                         BeginTime="0:0:1"/>
+                                                         To="0" Duration="0:0:0.35" BeginTime="0:0:0.6"/>
                                     </Storyboard>
                                 </BeginStoryboard>
                             </DataTrigger.ExitActions>
@@ -635,51 +539,72 @@
                     </Style.Triggers>
                 </Style>
             </Border.Style>
-            <StackPanel MinWidth="420">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentGlassMediumBrush}" Margin="0,0,10,0">
-                        <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="14" Foreground="{DynamicResource AccentBrush}"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="正在安装" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                        <TextBlock Text="{Binding DownloadStatus}" FontSize="10.5" Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,1,0,0"/>
-                    </StackPanel>
-                    <TextBlock Text="{Binding DownloadProgress, StringFormat={}{0:P0}}" FontSize="12" FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentBrush}" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                </StackPanel>
+            <Grid>
+                <Border CornerRadius="17" Background="{DynamicResource SurfaceFloatingBrush}" Opacity="0.94" IsHitTestVisible="False"/>
+                <StackPanel MinWidth="460" Margin="18,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Width="32" Height="32" CornerRadius="10" Margin="0,0,12,0"
+                                Background="{DynamicResource AccentGlassMediumBrush}">
+                            <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="16" Foreground="{DynamicResource AccentBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="正在安装" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding DownloadSpeedText}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"
+                                           FontFamily="Consolas, Microsoft YaHei UI" Foreground="{DynamicResource TextTertiaryBrush}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding DownloadStatus}" FontSize="11.5" Margin="0,2,0,0"
+                                       Foreground="{DynamicResource TextTertiaryBrush}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DownloadProgress, StringFormat={}{0:P0}}" FontSize="14" FontWeight="Bold"
+                                       FontFamily="Consolas, Microsoft YaHei UI"
+                                       Foreground="{DynamicResource AccentBrush}" Margin="10,0,10,0" VerticalAlignment="Center"/>
+                            <Button Content="后台" Height="26" Padding="10,0" FontSize="11" Margin="0,0,6,0"
+                                    Style="{StaticResource iOS26.SecondaryButton}" Click="MinimizeDownload_Click"/>
+                            <Button Content="取消" Height="26" Padding="10,0" FontSize="11"
+                                    Style="{StaticResource iOS26.SecondaryButton}" Command="{Binding CancelDownloadCommand}"/>
+                        </StackPanel>
+                    </Grid>
 
-                <!-- 步骤条 -->
-                <StackPanel Orientation="Horizontal" Margin="0,10,0,8">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.05}"/>
-                        <TextBlock Text="准备" FontSize="10.5" Margin="5,0,0,0" Foreground="{DynamicResource TextTertiaryBrush}"/>
+                    <!-- 5 步管道 -->
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,10" HorizontalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.05}"/>
+                            <TextBlock Text="准备" FontSize="11" Margin="5,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                        <Border Width="22" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.2}"/>
+                            <TextBlock Text="清单" FontSize="11" Margin="5,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                        <Border Width="22" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.4}"/>
+                            <TextBlock Text="运行库" FontSize="11" Margin="5,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                        <Border Width="22" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.65}"/>
+                            <TextBlock Text="资源" FontSize="11" Margin="5,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                        <Border Width="22" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.9}"/>
+                            <TextBlock Text="加载器" FontSize="11" Margin="5,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
                     </StackPanel>
-                    <Border Width="18" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.2}"/>
-                        <TextBlock Text="版本 JSON" FontSize="10.5" Margin="5,0,0,0" Foreground="{DynamicResource TextTertiaryBrush}"/>
-                    </StackPanel>
-                    <Border Width="18" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.4}"/>
-                        <TextBlock Text="运行库" FontSize="10.5" Margin="5,0,0,0" Foreground="{DynamicResource TextTertiaryBrush}"/>
-                    </StackPanel>
-                    <Border Width="18" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.65}"/>
-                        <TextBlock Text="资源文件" FontSize="10.5" Margin="5,0,0,0" Foreground="{DynamicResource TextTertiaryBrush}"/>
-                    </StackPanel>
-                    <Border Width="18" Height="1" Background="{DynamicResource GlassBorderBrush}" Margin="8,0" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="7" Height="7" Fill="{Binding DownloadProgress, Converter={StaticResource StepDotBrushConverter}, ConverterParameter=0.9}"/>
-                        <TextBlock Text="加载器" FontSize="10.5" Margin="5,0,0,0" Foreground="{DynamicResource TextTertiaryBrush}"/>
-                    </StackPanel>
-                </StackPanel>
 
-                <ProgressBar Height="4" Background="{DynamicResource Surface4Brush}" Foreground="{DynamicResource AccentBrush}"
-                             BorderThickness="0" Value="{Binding DownloadProgress}" Maximum="1" Minimum="0"/>
-            </StackPanel>
+                    <ProgressBar Height="5" Background="{DynamicResource Surface4Brush}" Foreground="{DynamicResource AccentBrush}"
+                                 BorderThickness="0" Value="{Binding DownloadProgress}" Maximum="1" Minimum="0"/>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Page>

@@ -20,11 +20,11 @@ namespace TsuruLauncher.Views
     /// <summary>实验室里的一张工具卡（名称 / 说明 / 分类 / 收藏状态）。</summary>
     public sealed class LabTool : ObservableObject
     {
-        public LabTool(string id, string name, string glyph, string description, string category, string hint)
+        public LabTool(string id, string name, Wpf.Ui.Controls.SymbolRegular iconSymbol, string description, string category, string hint)
         {
             Id = id;
             Name = name;
-            Glyph = glyph;
+            IconSymbol = iconSymbol;
             Description = description;
             Category = category;
             Hint = hint;
@@ -35,8 +35,8 @@ namespace TsuruLauncher.Views
 
         public string Name { get; }
 
-        /// <summary>卡片缩略图上的 emoji 符号（没有图片时用强调色渐变块 + 符号代替）。</summary>
-        public string Glyph { get; }
+        /// <summary>卡片缩略图上的 Fluent 图标。</summary>
+        public Wpf.Ui.Controls.SymbolRegular IconSymbol { get; }
 
         /// <summary>一句话说明。</summary>
         public string Description { get; }
@@ -71,35 +71,35 @@ namespace TsuruLauncher.Views
         /// <summary>工具目录。static 保存，所以离开页面再回来时收藏状态仍在（仅内存）。</summary>
         private static readonly List<LabTool> Tools = new List<LabTool>
         {
-            new LabTool("crash", "崩溃日志分析", "\U0001F50D",
+            new LabTool("crash", "崩溃日志分析", Wpf.Ui.Controls.SymbolRegular.Bug24,
                 "粘贴 crash-report 或 logs/latest.log，自动匹配常见崩溃特征并给出处理建议",
                 "工具", "覆盖内存不足、模组冲突、Java 版本、显卡驱动等十余类常见问题。"),
 
-            new LabTool("jvm", "JVM 参数生成器", "\u2699\uFE0F",
+            new LabTool("jvm", "JVM 参数生成器", Wpf.Ui.Controls.SymbolRegular.DeveloperBoard24,
                 "按内存大小生成推荐的 GC 参数，可直接粘到「设置 → 高级 → JVM 参数」",
-                "工具", "内置 Aikar 优化参数，也可以切到 ZGC（需要 Java 17+）。"),
+                "工具", "内置 Aikar 优化参数，也可以切到 ZGC（需要 Java 21+）。"),
 
-            new LabTool("gradient", "渐变色文字生成器", "\U0001F3A8",
+            new LabTool("gradient", "渐变色文字生成器", Wpf.Ui.Controls.SymbolRegular.Color24,
                 "做启动器横幅、服务器名字时用的渐变文字，实时预览",
                 "创作", "一键复制 CSS 或 XAML，粘贴到网页 / 界面里即可。"),
 
-            new LabTool("color", "颜色转换", "\U0001F9EA",
+            new LabTool("color", "颜色转换", Wpf.Ui.Controls.SymbolRegular.Eyedropper24,
                 "HEX / RGB / HSL 互转，改任意一栏其它栏都会同步",
                 "创作", "取到满意的颜色后直接复制 HEX 就能用。"),
 
-            new LabTool("seed", "种子工具", "\U0001F331",
+            new LabTool("seed", "种子工具", Wpf.Ui.Controls.SymbolRegular.Globe24,
                 "把文字种子换算成游戏实际使用的数字种子",
                 "世界", "用的是 Java String.hashCode()，与游戏内的换算结果一致。"),
 
-            new LabTool("text", "文本 / 编码工具", "\U0001F524",
+            new LabTool("text", "文本 / 编码工具", Wpf.Ui.Controls.SymbolRegular.Code24,
                 "Base64、URL 编解码与 JSON 美化，全部离线处理",
                 "工具", "长文本也不会卡，输出框可以直接全选复制。"),
 
-            new LabTool("ncre", "NCRE 二级 Python 刷题", "\U0001F40D",
+            new LabTool("ncre", "NCRE 二级 Python 刷题", Wpf.Ui.Controls.SymbolRegular.BookOpen24,
                 "计算机二级 Python 的章节刷题与限时模拟套题，直接在这个窗口里打开",
                 "学习", "全国统考卷，天津考区同卷；错题会自动收进错题本，统计页能看到各章节正确率。"),
 
-            new LabTool("aitools", "AI 工具管理器", "\U0001F6E0\uFE0F",
+            new LabTool("aitools", "AI 工具管理器", Wpf.Ui.Controls.SymbolRegular.Wrench24,
                 "检测 / 安装 / 更新 / 启动本机的 AI 命令行工具，还能一键建桌面快捷方式",
                 "工具", "目前管理 OpenClaw、Claude Code、DeepSeek Harness 三个命令行工具，装没装、有没有新版都能一眼看到。")
         };
@@ -317,7 +317,7 @@ namespace TsuruLauncher.Views
         {
             try
             {
-            DetailGlyph.Text = tool.Glyph;
+            DetailGlyph.Symbol = tool.IconSymbol;
             DetailTitle.Text = tool.Name;
             DetailCategoryText.Text = tool.Category;
             DetailDescription.Text = tool.Description;
@@ -691,27 +691,39 @@ namespace TsuruLauncher.Views
         }
 
         // ─────────────── 颜色转换 ───────────────
+        private bool _syncingColor;
+
         private void ColorHex_Changed(object sender, TextChangedEventArgs e)
         {
-            if (!_ready) return;
+            if (!_ready || _syncingColor) return;
             Color? color = ParseColor(ColorHexBox.Text);
             if (color == null) return;
-            ColorRBox.Text = color.Value.R.ToString();
-            ColorGBox.Text = color.Value.G.ToString();
-            ColorBBox.Text = color.Value.B.ToString();
-            ApplyColor(color.Value);
+            _syncingColor = true;
+            try
+            {
+                ColorRBox.Text = color.Value.R.ToString();
+                ColorGBox.Text = color.Value.G.ToString();
+                ColorBBox.Text = color.Value.B.ToString();
+                ApplyColor(color.Value);
+            }
+            finally { _syncingColor = false; }
         }
 
         private void ColorRgb_Changed(object sender, TextChangedEventArgs e)
         {
-            if (!_ready) return;
+            if (!_ready || _syncingColor) return;
             if (!byte.TryParse(ColorRBox.Text, out byte r)) return;
             if (!byte.TryParse(ColorGBox.Text, out byte g)) return;
             if (!byte.TryParse(ColorBBox.Text, out byte b)) return;
 
-            var color = Color.FromRgb(r, g, b);
-            ColorHexBox.Text = HexOf(color);
-            ApplyColor(color);
+            _syncingColor = true;
+            try
+            {
+                var color = Color.FromRgb(r, g, b);
+                ColorHexBox.Text = HexOf(color);
+                ApplyColor(color);
+            }
+            finally { _syncingColor = false; }
         }
 
         private void ApplyColor(Color color)

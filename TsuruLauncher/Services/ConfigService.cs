@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using TsuruLauncher.Models;
 
 namespace TsuruLauncher.Services
@@ -73,6 +77,18 @@ namespace TsuruLauncher.Services
 
         public string ModrinthApiBaseUrl { get; set; } = "https://api.modrinth.com/v2/";
 
+        /// <summary>优先使用国内 MCIM 镜像访问 Modrinth 资源与图标（失败时自动回退官方源）。</summary>
+        public bool PreferModrinthMirror { get; set; } = false;
+
+        /// <summary>Java 21+ 启用分代 ZGC（-XX:+UseZGC -XX:+ZGenerational），大幅降低大内存整合包掉帧。</summary>
+        public bool UseGenerationalZgc { get; set; } = false;
+
+        /// <summary>用户添加的额外 .minecraft 游戏目录列表（持久化）。</summary>
+        public List<string> CustomGameDirectories { get; set; } = new List<string>();
+
+        /// <summary>首页服务器卡片的默认联机地址（host 或 host:port）。</summary>
+        public string QuickConnectServerAddress { get; set; } = string.Empty;
+
         public string GlobalJvmArguments { get; set; } = string.Empty;
         public string GlobalGameArguments { get; set; } = string.Empty;
         public string CustomWindowTitle { get; set; } = string.Empty;
@@ -103,13 +119,17 @@ namespace TsuruLauncher.Services
 
         public AppConfig Settings { get; private set; }
 
+        private bool _needsTokenMigration;
+
         public ConfigService()
         {
             _configPath = ResolveConfigPath();
             Settings = LoadConfig();
 
-            if (MigrateLegacyTheme(Settings))
+            bool dirty = MigrateLegacyTheme(Settings) || _needsTokenMigration;
+            if (dirty)
             {
+                _needsTokenMigration = false;
                 try { SaveConfig(); } catch { }
             }
         }
@@ -199,6 +219,7 @@ namespace TsuruLauncher.Services
                     if (!string.Equals(path, _configPath, StringComparison.OrdinalIgnoreCase))
                         TsuruLauncher.Utilities.Logger.LogInfo("[Config] 主配置损坏，已从 .bak 恢复");
 
+                    UnprotectAllAccountTokens(cfg);
                     return cfg;
                 }
                 catch { }
@@ -215,7 +236,11 @@ namespace TsuruLauncher.Services
             {
                 try
                 {
-                    string json = JsonConvert.SerializeObject(Settings, Formatting.Indented);
+                    // 序列化到独立 JObject 后再对敏感令牌做 Windows DPAPI (CurrentUser) 加密，
+                    // 绝不修改内存中正在被 UI / 启动链引用的明文 Account 对象。
+                    var root = JObject.FromObject(Settings);
+                    ProtectAccountTokensInJson(root);
+                    string json = root.ToString(Formatting.Indented);
 
                     // 先写临时文件 → 原子替换 → 留一份 .bak，并由 _fileWriteLock 杜绝多线程竞态写坏 config.json
                     string tmp = _configPath + ".tmp";
@@ -295,5 +320,157 @@ namespace TsuruLauncher.Services
             }
             if (pending) SaveConfig();
         }
+
+        #region Windows DPAPI 敏感令牌落盘加密（零第三方依赖）
+
+        private const string DpapiPrefix = "dpapi:";
+        private static readonly string[] SecretTokenFields = { "AccessToken", "RefreshToken", "MinecraftAccessToken", "ClientToken" };
+
+        private void UnprotectAllAccountTokens(AppConfig cfg)
+        {
+            if (cfg.Accounts != null)
+            {
+                foreach (var acc in cfg.Accounts) UnprotectAccount(acc);
+            }
+            if (cfg.SelectedAccount != null)
+            {
+                UnprotectAccount(cfg.SelectedAccount);
+            }
+        }
+
+        private void UnprotectAccount(Account acc)
+        {
+            acc.AccessToken = UnprotectSecret(acc.AccessToken);
+            acc.RefreshToken = UnprotectSecret(acc.RefreshToken);
+            acc.MinecraftAccessToken = UnprotectSecret(acc.MinecraftAccessToken);
+            acc.ClientToken = UnprotectSecret(acc.ClientToken);
+        }
+
+        private static void ProtectAccountTokensInJson(JObject root)
+        {
+            if (root["Accounts"] is JArray arr)
+            {
+                foreach (var item in arr.OfType<JObject>())
+                    ProtectAccountObject(item);
+            }
+            if (root["SelectedAccount"] is JObject sel)
+                ProtectAccountObject(sel);
+        }
+
+        private static void ProtectAccountObject(JObject obj)
+        {
+            foreach (var field in SecretTokenFields)
+            {
+                if (obj[field] is JValue val && val.Type == JTokenType.String)
+                {
+                    string? plain = val.Value<string>();
+                    if (!string.IsNullOrEmpty(plain) && !plain.StartsWith(DpapiPrefix, StringComparison.Ordinal))
+                    {
+                        obj[field] = ProtectSecret(plain);
+                    }
+                }
+            }
+        }
+
+        private static string ProtectSecret(string plainText)
+        {
+            if (string.IsNullOrEmpty(plainText) || plainText.StartsWith(DpapiPrefix, StringComparison.Ordinal))
+                return plainText;
+
+            try
+            {
+                byte[] inputBytes = Encoding.UTF8.GetBytes(plainText);
+                byte[]? protectedBytes = DpapiTransform(inputBytes, protect: true);
+                if (protectedBytes != null && protectedBytes.Length > 0)
+                    return DpapiPrefix + Convert.ToBase64String(protectedBytes);
+            }
+            catch { }
+            return plainText;
+        }
+
+        private string UnprotectSecret(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return value;
+            if (!value.StartsWith(DpapiPrefix, StringComparison.Ordinal))
+            {
+                // 旧版明文令牌：标记需要下一次落盘迁移为 DPAPI 密文
+                _needsTokenMigration = true;
+                return value;
+            }
+
+            try
+            {
+                byte[] cipher = Convert.FromBase64String(value.Substring(DpapiPrefix.Length));
+                byte[]? plain = DpapiTransform(cipher, protect: false);
+                if (plain != null)
+                    return Encoding.UTF8.GetString(plain);
+            }
+            catch (Exception ex)
+            {
+                TsuruLauncher.Utilities.Logger.LogWarning($"[Config] DPAPI 令牌解密失败（可能跨 Windows 用户迁移）：{ex.Message}");
+            }
+            return string.Empty;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DATA_BLOB
+        {
+            public int cbData;
+            public IntPtr pbData;
+        }
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptProtectData(
+            ref DATA_BLOB pDataIn,
+            string? szDataDescr,
+            IntPtr pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DATA_BLOB pDataOut);
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptUnprotectData(
+            ref DATA_BLOB pDataIn,
+            IntPtr ppszDataDescr,
+            IntPtr pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DATA_BLOB pDataOut);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr LocalFree(IntPtr hMem);
+
+        private static byte[]? DpapiTransform(byte[] data, bool protect)
+        {
+            const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+            DATA_BLOB inBlob = default;
+            DATA_BLOB outBlob = default;
+            try
+            {
+                inBlob.cbData = data.Length;
+                inBlob.pbData = Marshal.AllocHGlobal(data.Length);
+                Marshal.Copy(data, 0, inBlob.pbData, data.Length);
+
+                bool ok = protect
+                    ? CryptProtectData(ref inBlob, "TsuruLauncher", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob)
+                    : CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob);
+
+                if (!ok || outBlob.pbData == IntPtr.Zero || outBlob.cbData <= 0)
+                    return null;
+
+                byte[] result = new byte[outBlob.cbData];
+                Marshal.Copy(outBlob.pbData, result, 0, outBlob.cbData);
+                return result;
+            }
+            finally
+            {
+                if (inBlob.pbData != IntPtr.Zero) Marshal.FreeHGlobal(inBlob.pbData);
+                if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+            }
+        }
+
+        #endregion
     }
 }

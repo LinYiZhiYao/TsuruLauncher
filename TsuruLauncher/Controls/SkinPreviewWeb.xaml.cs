@@ -94,11 +94,47 @@ namespace TsuruLauncher.Controls
         private BitmapImage? _pendingSkin;
         private bool _pendingSlim;
 
+        private static readonly System.Collections.Generic.List<WeakReference<SkinPreviewWeb>> _activeInstances = new();
+        private static readonly object _instancesLock = new();
+
         public SkinPreviewWeb()
         {
             InitializeComponent();
+            lock (_instancesLock) { _activeInstances.Add(new WeakReference<SkinPreviewWeb>(this)); }
             Loaded += OnLoaded;
             Unloaded += (_, __) => { /* WebView2 自己管生命周期 */ };
+        }
+
+        /// <summary>启动 Minecraft 前挂起所有活跃 WebView2 实例（释放 ~120–180MB 内存），用户再次进入皮肤页会自动唤醒。</summary>
+        public static async Task SuspendAllAsync()
+        {
+            System.Collections.Generic.List<SkinPreviewWeb> targets;
+            lock (_instancesLock)
+            {
+                targets = new System.Collections.Generic.List<SkinPreviewWeb>();
+                for (int i = _activeInstances.Count - 1; i >= 0; i--)
+                {
+                    if (_activeInstances[i].TryGetTarget(out var inst)) targets.Add(inst);
+                    else _activeInstances.RemoveAt(i);
+                }
+            }
+
+            foreach (var inst in targets)
+            {
+                try
+                {
+                    await inst.Dispatcher.InvokeAsync(async () =>
+                    {
+                        var core = inst.View?.CoreWebView2;
+                        if (core != null && !core.IsSuspended)
+                        {
+                            bool ok = await core.TrySuspendAsync();
+                            if (ok) Logger.LogInfo("[SkinPreviewWeb] WebView2 已挂起，释放渲染进程内存");
+                        }
+                    }).Task.Unwrap();
+                }
+                catch { }
+            }
         }
 
         // ── 初始化 ─────────────────────────────────────────────────

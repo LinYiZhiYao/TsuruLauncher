@@ -1,73 +1,309 @@
 using System;
 using System.Collections.Generic;
-using System.Net.Http;
-using System.Threading.Tasks;
 using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using TsuruLauncher.Models.Ecosystem;
 using TsuruLauncher.Services;
+using TsuruLauncher.Utilities;
 
 namespace TsuruLauncher.Services.Ecosystem
 {
+    public class ModUpdateInfo
+    {
+        public string FilePath { get; init; } = string.Empty;
+        public string CurrentFileName { get; init; } = string.Empty;
+        public string CurrentSha1 { get; init; } = string.Empty;
+        public string ProjectId { get; init; } = string.Empty;
+        public string NewVersionId { get; init; } = string.Empty;
+        public string NewVersionNumber { get; init; } = string.Empty;
+        public string NewFileName { get; init; } = string.Empty;
+        public string DownloadUrl { get; init; } = string.Empty;
+        public long FileSize { get; init; }
+        public string NewSha1 { get; init; } = string.Empty;
+    }
+
     public class ModrinthService
     {
-        // Simple in-memory cache for API responses
-        // (locked: it is shared between the preload worker and UI-triggered searches)
+        public const string OfficialApiBaseUrl = "https://api.modrinth.com/v2/";
+        public const string McimMirrorApiBaseUrl = "https://mod.mcimirror.top/modrinth/v2/";
+
         private static readonly Dictionary<string, (DateTime fetched, object? data)> _cache = new();
         private static readonly object _cacheLock = new();
         private static readonly TimeSpan _cacheDuration = TimeSpan.FromMinutes(3);
+        private const int MaxCacheEntries = 200;
 
-        private static HttpClient? _httpClient;
-        private static string? _lastBaseUrl;
+        private static readonly Dictionary<string, HttpClient> _clients = new(StringComparer.OrdinalIgnoreCase);
         private static readonly object _clientLock = new();
 
-        private const int MaxCacheEntries = 150;
+        /// <summary>最近一次实际成功响应的节点，连续请求优先命中健康节点，避免每次都等超时。</summary>
+        private static volatile string? _stickyHealthyBaseUrl;
+        private static long _stickySetTicks;
 
-        private static HttpClient GetHttpClient()
+        public static string? LastError { get; private set; }
+        public static string ActiveEndpointLabel { get; private set; } = "Modrinth 官方";
+
+        /// <summary>中文子类别标签 → Modrinth 标准 categories facet slug。</summary>
+        private static readonly Dictionary<string, string> ChineseTagToCategorySlug = new(StringComparer.OrdinalIgnoreCase)
         {
-            string? baseUrl;
+            ["多人"] = "multiplayer",
+            ["科技"] = "technology",
+            ["冒险"] = "adventure",
+            ["魔法"] = "magic",
+            ["轻量"] = "lightweight",
+            ["任务"] = "quests",
+            ["水槽"] = "kitchen-sink",
+            ["挑战"] = "challenging",
+            ["优化"] = "optimization",
+            ["战斗"] = "combat",
+            ["建造"] = "decoration",
+            ["世界生成"] = "worldgen",
+            ["生物"] = "mobs",
+            ["装备"] = "equipment",
+            ["食物"] = "food",
+            ["运输"] = "transportation",
+            ["红石"] = "technology",
+            ["装饰"] = "decoration",
+            ["实用"] = "utility",
+            ["库"] = "library",
+            ["光影"] = "vanilla-like",
+            ["真实"] = "realistic",
+            ["卡通"] = "cartoon"
+        };
+
+        /// <summary>中文子类别标签 → 英文检索关键词（CurseForge 无对应 facet 时回退）。</summary>
+        private static readonly Dictionary<string, string> ChineseTagToEnglish = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["多人"] = "multiplayer",
+            ["科技"] = "tech",
+            ["冒险"] = "adventure",
+            ["魔法"] = "magic",
+            ["轻量"] = "lightweight",
+            ["任务"] = "quest",
+            ["水槽"] = "kitchen sink",
+            ["挑战"] = "hardcore",
+            ["优化"] = "performance",
+            ["战斗"] = "combat",
+            ["建造"] = "building",
+            ["世界生成"] = "worldgen",
+            ["生物"] = "mobs",
+            ["装备"] = "armor",
+            ["食物"] = "food",
+            ["运输"] = "transport",
+            ["红石"] = "redstone",
+            ["装饰"] = "decoration"
+        };
+
+        /// <summary>短版本号芯片（1.21 / 1.20 / 1.12 等）展开为 Modrinth OR-facet 列表，避免精确匹配 0 结果。</summary>
+        private static readonly Dictionary<string, string[]> ShortVersionExpansions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["1.21"] = new[] { "1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4", "1.21.5" },
+            ["1.20"] = new[] { "1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4", "1.20.5", "1.20.6" },
+            ["1.19"] = new[] { "1.19", "1.19.1", "1.19.2", "1.19.3", "1.19.4" },
+            ["1.18"] = new[] { "1.18", "1.18.1", "1.18.2" },
+            ["1.17"] = new[] { "1.17", "1.17.1" },
+            ["1.16"] = new[] { "1.16", "1.16.1", "1.16.2", "1.16.3", "1.16.4", "1.16.5" },
+            ["1.12"] = new[] { "1.12", "1.12.1", "1.12.2" }
+        };
+
+        public static string? MapChineseTagToModrinthCategory(string? tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return null;
+            return ChineseTagToCategorySlug.TryGetValue(tag.Trim(), out var slug) ? slug : null;
+        }
+
+        public static string MapChineseTagToEnglishKeyword(string? tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return string.Empty;
+            return ChineseTagToEnglish.TryGetValue(tag.Trim(), out var en) ? en : tag.Trim();
+        }
+
+        public static void ClearCache()
+        {
+            lock (_cacheLock) { _cache.Clear(); }
+            _stickyHealthyBaseUrl = null;
+        }
+
+        private static string NormalizeBaseUrl(string? raw, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+            string s = raw.Trim();
+            if (!s.EndsWith("/", StringComparison.Ordinal)) s += "/";
+            return Uri.TryCreate(s, UriKind.Absolute, out _) ? s : fallback;
+        }
+
+        private static List<string> GetCandidateBaseUrls()
+        {
+            string configured = OfficialApiBaseUrl;
+            bool preferMirror = false;
             try
             {
-                baseUrl = ConfigService.Instance?.Settings?.ModrinthApiBaseUrl;
+                var settings = ConfigService.Instance?.Settings;
+                if (settings != null)
+                {
+                    configured = NormalizeBaseUrl(settings.ModrinthApiBaseUrl, OfficialApiBaseUrl);
+                    preferMirror = settings.PreferModrinthMirror;
+                }
             }
-            catch
-            {
-                baseUrl = null;
-            }
-            
-            if (string.IsNullOrWhiteSpace(baseUrl))
-                baseUrl = "https://api.modrinth.com/v2/";
-            if (!baseUrl.EndsWith("/", StringComparison.Ordinal)) baseUrl += "/";
+            catch { }
 
+            var list = new List<string>(3);
+
+            void AddUnique(string url)
+            {
+                if (!list.Any(x => string.Equals(x, url, StringComparison.OrdinalIgnoreCase)))
+                    list.Add(url);
+            }
+
+            // 如果最近 5 分钟内刚切到健康备用节点且与当前偏好不冲突，优先命中
+            string? sticky = _stickyHealthyBaseUrl;
+            if (!string.IsNullOrEmpty(sticky) && Environment.TickCount64 - Interlocked.Read(ref _stickySetTicks) < 300_000)
+            {
+                // 用户显式改了 PreferModrinthMirror 时，尊重偏好顺序
+                bool stickyIsMirror = sticky.Contains("mcimirror", StringComparison.OrdinalIgnoreCase);
+                if (stickyIsMirror == preferMirror || !string.Equals(configured, OfficialApiBaseUrl, StringComparison.OrdinalIgnoreCase))
+                    AddUnique(sticky);
+            }
+
+            if (preferMirror)
+            {
+                AddUnique(McimMirrorApiBaseUrl);
+                AddUnique(configured);
+                AddUnique(OfficialApiBaseUrl);
+            }
+            else
+            {
+                AddUnique(configured);
+                AddUnique(McimMirrorApiBaseUrl);
+                AddUnique(OfficialApiBaseUrl);
+            }
+
+            return list;
+        }
+
+        private static HttpClient GetClientForBaseUrl(string baseUrl)
+        {
             lock (_clientLock)
             {
-                if (_httpClient == null || !string.Equals(_lastBaseUrl, baseUrl, StringComparison.OrdinalIgnoreCase))
+                if (!_clients.TryGetValue(baseUrl, out var client))
                 {
-                    // 不调用旧客户端的 Dispose()，防止正在并发执行的请求抛出 ObjectDisposedException；
-                    // SocketsHttpHandler.PooledConnectionLifetime 会在过期后自然释放连接。
-                    if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedUri))
-                    {
-                        baseUrl = "https://api.modrinth.com/v2/";
-                        parsedUri = new Uri(baseUrl);
-                    }
-                    var nextClient = new HttpClient(new SocketsHttpHandler
+                    client = new HttpClient(new SocketsHttpHandler
                     {
                         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
                         MaxConnectionsPerServer = 10,
                         EnableMultipleHttp2Connections = true,
+                        ConnectTimeout = TimeSpan.FromSeconds(7),
                         AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
                     })
                     {
-                        BaseAddress = parsedUri,
-                        Timeout = TimeSpan.FromSeconds(30)
+                        BaseAddress = new Uri(baseUrl),
+                        Timeout = TimeSpan.FromSeconds(14)
                     };
-                    nextClient.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/2.0");
-                    _httpClient = nextClient;
-                    _lastBaseUrl = baseUrl;
-                    lock (_cacheLock) { _cache.Clear(); }
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("TsuruLauncher/1.2 (+https://github.com/LinYiZhiYao/TsuruLauncher)");
+                    _clients[baseUrl] = client;
                 }
-                return _httpClient;
+                return client;
             }
+        }
+
+        private static string LabelForBaseUrl(string baseUrl)
+        {
+            if (baseUrl.Contains("mcimirror", StringComparison.OrdinalIgnoreCase)) return "MCIM 国内镜像";
+            if (baseUrl.Contains("api.modrinth.com", StringComparison.OrdinalIgnoreCase)) return "Modrinth 官方";
+            return "自定义 Modrinth 镜像";
+        }
+
+        /// <summary>
+        /// 按候选节点顺序发 GET，主节点超时/网络错误/5xx 时自动无感切换到国内 MCIM 镜像（或反向回退官方源）。
+        /// </summary>
+        private static async Task<string?> GetStringWithFallbackAsync(string relativeUrl, CancellationToken ct = default)
+        {
+            var candidates = GetCandidateBaseUrls();
+            Exception? lastEx = null;
+            string? lastStatus = null;
+
+            foreach (var baseUrl in candidates)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var client = GetClientForBaseUrl(baseUrl);
+                    using var response = await client.GetAsync(relativeUrl, ct).ConfigureAwait(false);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        _stickyHealthyBaseUrl = baseUrl;
+                        Interlocked.Exchange(ref _stickySetTicks, Environment.TickCount64);
+                        ActiveEndpointLabel = LabelForBaseUrl(baseUrl);
+                        LastError = null;
+                        return body;
+                    }
+
+                    lastStatus = $"HTTP {(int)response.StatusCode}";
+                    Logger.LogWarning($"[Modrinth] {LabelForBaseUrl(baseUrl)} 返回 {lastStatus}: {relativeUrl}");
+                    // 4xx（非 429）说明参数或资源本身不存在，不再换节点白试
+                    if ((int)response.StatusCode >= 400 && (int)response.StatusCode < 500 && (int)response.StatusCode != 429)
+                        break;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastEx = ex;
+                    Logger.LogWarning($"[Modrinth] {LabelForBaseUrl(baseUrl)} 请求失败 ({ex.GetType().Name}: {ex.Message})，尝试备用节点…");
+                }
+            }
+
+            LastError = lastEx != null
+                ? $"连接资源源失败：{lastEx.Message}"
+                : (lastStatus != null ? $"资源源返回异常：{lastStatus}" : "无法连接到 Modrinth 与 MCIM 镜像");
+            return null;
+        }
+
+        private static async Task<string?> PostJsonWithFallbackAsync(string relativeUrl, string jsonBody, CancellationToken ct = default)
+        {
+            var candidates = GetCandidateBaseUrls();
+            Exception? lastEx = null;
+
+            foreach (var baseUrl in candidates)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var client = GetClientForBaseUrl(baseUrl);
+                    using var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+                    using var response = await client.PostAsync(relativeUrl, content, ct).ConfigureAwait(false);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        _stickyHealthyBaseUrl = baseUrl;
+                        Interlocked.Exchange(ref _stickySetTicks, Environment.TickCount64);
+                        ActiveEndpointLabel = LabelForBaseUrl(baseUrl);
+                        LastError = null;
+                        return body;
+                    }
+                    if ((int)response.StatusCode >= 400 && (int)response.StatusCode < 500 && (int)response.StatusCode != 429)
+                        break;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastEx = ex;
+                    Logger.LogWarning($"[Modrinth] POST {LabelForBaseUrl(baseUrl)} 失败 ({ex.Message})，尝试备用节点…");
+                }
+            }
+
+            if (lastEx != null) LastError = $"请求失败：{lastEx.Message}";
+            return null;
         }
 
         private static T? GetFromCache<T>(string key) where T : class
@@ -101,57 +337,112 @@ namespace TsuruLauncher.Services.Ecosystem
             }
         }
 
-        public async Task<List<ModProject>> SearchProjectsAsync(string query, int limit = 20, string sort = "relevance", string? projectType = null, int offset = 0, string? gameVersion = null)
+        public async Task<List<ModProject>> SearchProjectsAsync(
+            string query,
+            int limit = 20,
+            string sort = "relevance",
+            string? projectType = null,
+            int offset = 0,
+            string? gameVersion = null,
+            string? categoryTag = null,
+            string? environment = null,
+            CancellationToken ct = default)
         {
-            var cacheKey = $"search_{query}_{limit}_{sort}_{projectType}_{offset}_{gameVersion}";
+            string cleanQuery = (query ?? string.Empty).Trim();
+            string? categorySlug = MapChineseTagToModrinthCategory(categoryTag);
+            // 如果传入的是未知非中文自定义标签，退回拼进 query
+            if (!string.IsNullOrWhiteSpace(categoryTag) && categorySlug == null)
+            {
+                string extra = MapChineseTagToEnglishKeyword(categoryTag);
+                cleanQuery = string.IsNullOrEmpty(cleanQuery) ? extra : $"{cleanQuery} {extra}";
+            }
+
+            var cacheKey = $"search_{cleanQuery}_{limit}_{sort}_{projectType}_{offset}_{gameVersion}_{categorySlug}_{environment}";
             var cached = GetFromCache<List<ModProject>>(cacheKey);
             if (cached != null) return cached;
 
             try
             {
-                var url = $"search?query={Uri.EscapeDataString(query)}&limit={limit}&index={sort}&offset={offset}";
-                
-                // Build facets array
+                var url = $"search?query={Uri.EscapeDataString(cleanQuery)}&limit={limit}&index={Uri.EscapeDataString(sort)}&offset={Math.Max(0, offset)}";
+
                 var facets = new List<string>();
-                if (!string.IsNullOrEmpty(projectType))
+                if (!string.IsNullOrWhiteSpace(projectType))
                     facets.Add($"[\"project_type:{projectType}\"]");
-                if (!string.IsNullOrEmpty(gameVersion))
-                    facets.Add($"[\"versions:{gameVersion}\"]");
-                
+
+                if (!string.IsNullOrWhiteSpace(gameVersion))
+                {
+                    string gv = gameVersion.Trim();
+                    if (ShortVersionExpansions.TryGetValue(gv, out var expanded))
+                    {
+                        var orGroup = string.Join(",", expanded.Select(v => $"\"versions:{v}\""));
+                        facets.Add($"[{orGroup}]");
+                    }
+                    else
+                    {
+                        facets.Add($"[\"versions:{gv}\"]");
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(categorySlug))
+                    facets.Add($"[\"categories:{categorySlug}\"]");
+
+                if (string.Equals(environment, "客户端", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(environment, "client", StringComparison.OrdinalIgnoreCase))
+                {
+                    facets.Add("[\"client_side:required\",\"client_side:optional\"]");
+                }
+                else if (string.Equals(environment, "服务端", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(environment, "server", StringComparison.OrdinalIgnoreCase))
+                {
+                    facets.Add("[\"server_side:required\",\"server_side:optional\"]");
+                }
+
                 if (facets.Count > 0)
-                    url += $"&facets=[{string.Join(",", facets)}]";
+                {
+                    string facetsJson = "[" + string.Join(",", facets) + "]";
+                    url += "&facets=" + Uri.EscapeDataString(facetsJson);
+                }
 
-                var response = await GetHttpClient().GetAsync(url).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                var jsonStr = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                string? jsonStr = await GetStringWithFallbackAsync(url, ct).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(jsonStr))
+                    return new List<ModProject>();
+
                 var json = JObject.Parse(jsonStr);
-
                 var projects = new List<ModProject>();
                 var hits = json["hits"];
                 if (hits != null)
                 {
                     foreach (var hit in hits)
                     {
-                    var rawType = hit["project_type"]?.ToString() ?? "mod";
-                    projects.Add(new ModProject
-                    {
-                        Id = hit["project_id"]?.ToString() ?? "",
-                        Name = hit["title"]?.ToString() ?? "",
-                        Summary = hit["description"]?.ToString() ?? "",
-                        IconUrl = hit["icon_url"]?.ToString() ?? "https://cdn.modrinth.com/assets/logo.png",
-                        Author = hit["author"]?.ToString() ?? "",
-                        Downloads = (long)(hit["downloads"] ?? 0),
-                        Platform = ProjectPlatform.Modrinth,
-                        Type = ParseProjectType(rawType),
-                        WebUrl = $"https://modrinth.com/{rawType}/{hit["slug"] ?? hit["project_id"]}"
-                    });
+                        var rawType = hit["project_type"]?.ToString() ?? "mod";
+                        projects.Add(new ModProject
+                        {
+                            Id = hit["project_id"]?.ToString() ?? "",
+                            Name = hit["title"]?.ToString() ?? "",
+                            Summary = hit["description"]?.ToString() ?? "",
+                            IconUrl = hit["icon_url"]?.ToString() ?? "https://cdn.modrinth.com/assets/logo.png",
+                            Author = hit["author"]?.ToString() ?? "",
+                            Downloads = (long)(hit["downloads"] ?? 0),
+                            Platform = ProjectPlatform.Modrinth,
+                            Type = ParseProjectType(rawType),
+                            WebUrl = $"https://modrinth.com/{rawType}/{hit["slug"] ?? hit["project_id"]}"
+                        });
+                    }
                 }
-                }
-                SetCache(cacheKey, projects);
+
+                // 仅在网络成功且有返回（或确实合法 0 结果）时缓存，绝不缓存网络异常导致的空列表
+                if (LastError == null)
+                    SetCache(cacheKey, projects);
                 return projects;
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LastError = $"解析资源数据失败：{ex.Message}";
+                Logger.LogWarning($"[Modrinth] SearchProjectsAsync 异常: {ex.Message}");
                 return new List<ModProject>();
             }
         }
@@ -166,103 +457,81 @@ namespace TsuruLauncher.Services.Ecosystem
             _ => ProjectType.Mod
         };
 
-        /// <summary>
-        /// Get trending/popular projects sorted by downloads
-        /// </summary>
-        public Task<List<ModProject>> GetTrendingAsync(int limit = 10, string? projectType = null, string? gameVersion = null)
-            => SearchProjectsAsync("", limit, "downloads", projectType, 0, gameVersion);
+        public Task<List<ModProject>> GetTrendingAsync(int limit = 10, string? projectType = null, string? gameVersion = null, string? environment = null, CancellationToken ct = default)
+            => SearchProjectsAsync("", limit, "downloads", projectType, 0, gameVersion, null, environment, ct);
 
-        /// <summary>
-        /// Get newest projects sorted by newest
-        /// </summary>
-        public Task<List<ModProject>> GetNewestAsync(int limit = 10, string? projectType = null, string? gameVersion = null)
-            => SearchProjectsAsync("", limit, "newest", projectType, 0, gameVersion);
-
-        /// <summary>
-        /// 拉一个项目的全部版本。
-        ///
-        /// ⚠ 之前固定 <c>limit=50</c> 只取第一页 —— Sodium 这种项目实际有几百个版本，
-        /// 结果「游戏版本」筛选下拉里只剩 5 个正式版可选（实测），分页也就 3 页封顶。
-        /// 美西螈是把整份版本列表拿全了再在客户端筛/分页，这里同样按 offset 翻页翻到底
-        /// （单页 100，最多 <see cref="MaxVersionPages"/> 页，防病态项目把请求打爆）。
-        /// </summary>
-        private const int VersionPageSize = 100;
-        private const int MaxVersionPages = 8;
+        public Task<List<ModProject>> GetNewestAsync(int limit = 10, string? projectType = null, string? gameVersion = null, string? environment = null, CancellationToken ct = default)
+            => SearchProjectsAsync("", limit, "newest", projectType, 0, gameVersion, null, environment, ct);
 
         public async Task<List<ModFile>> GetVersionsAsync(string projectId, string? gameVersion = null, string? loader = null)
         {
-             var filters = new List<string>();
+            var filters = new List<string>();
+            if (!string.IsNullOrEmpty(gameVersion)) filters.Add($"game_versions={Uri.EscapeDataString($"[\"{gameVersion}\"]")}");
+            if (!string.IsNullOrEmpty(loader)) filters.Add($"loaders={Uri.EscapeDataString($"[\"{loader}\"]")}");
 
-             if (!string.IsNullOrEmpty(gameVersion)) filters.Add($"game_versions=[\"{gameVersion}\"]");
-             if (!string.IsNullOrEmpty(loader)) filters.Add($"loaders=[\"{loader}\"]");
+            var cacheKey = $"versions_{projectId}_{gameVersion}_{loader}";
+            var cached = GetFromCache<List<ModFile>>(cacheKey);
+            if (cached != null) return cached;
 
-             var cacheKey = $"versions_{projectId}_{gameVersion}_{loader}";
-             var cached = GetFromCache<List<ModFile>>(cacheKey);
-             if (cached != null) return cached;
+            try
+            {
+                // Modrinth /v2/project/{id}/version 一次性返回完整版本数组（不支持 limit/offset 分页）；
+                // 之前循环 8 次导致每次打开资源详情都重复下载 8 遍全量 JSON、拖慢 8 倍且版本表重复 8 份！
+                var query = $"project/{Uri.EscapeDataString(projectId)}/version";
+                if (filters.Any()) query += "?" + string.Join("&", filters);
 
-             try
-             {
-                 var files = new List<ModFile>();
+                string? jsonStr = await GetStringWithFallbackAsync(query).ConfigureAwait(false);
+                var files = new List<ModFile>();
+                if (!string.IsNullOrEmpty(jsonStr))
+                {
+                    var jsonArray = JArray.Parse(jsonStr);
+                    var seenIds = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var v in jsonArray)
+                    {
+                        try
+                        {
+                            string vid = v["id"]?.ToString() ?? "";
+                            if (!string.IsNullOrEmpty(vid) && !seenIds.Add(vid)) continue;
+                            var primaryFile = SafeGetPrimaryFile(v);
+                            if (primaryFile != null)
+                            {
+                                files.Add(new ModFile
+                                {
+                                    FileId = vid,
+                                    FileName = primaryFile["filename"]?.ToString() ?? "",
+                                    DownloadUrl = primaryFile["url"]?.ToString() ?? "",
+                                    Size = (long)(primaryFile["size"] ?? 0),
+                                    ReleaseDate = v["date_published"]?.ToString() ?? "",
+                                    VersionType = v["version_type"]?.ToString() ?? "release",
+                                    GameVersions = SafeJsonArray<string>(v, "game_versions"),
+                                    Loaders = SafeJsonArray<string>(v, "loaders"),
+                                    Downloads = (long)(v["downloads"] ?? 0),
+                                    Dependencies = SafeDependencies(v)
+                                });
+                            }
+                        }
+                        catch { }
+                    }
+                }
 
-                 for (int page = 0; page < MaxVersionPages; page++)
-                 {
-                     var query = $"project/{projectId}/version?limit={VersionPageSize}&offset={page * VersionPageSize}";
-                     if (filters.Any()) query += "&" + string.Join("&", filters);
-
-                     var response = await GetHttpClient().GetAsync(query).ConfigureAwait(false);
-                     if (!response.IsSuccessStatusCode) break;
-
-                     var jsonStr = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                     var jsonArray = JArray.Parse(jsonStr);
-                     if (jsonArray.Count == 0) break;
-
-                     foreach (var v in jsonArray)
-                     {
-                         try
-                         {
-                             var primaryFile = SafeGetPrimaryFile(v);
-                             if (primaryFile != null)
-                             {
-                                 files.Add(new ModFile
-                                 {
-                                     FileId = v["id"]?.ToString() ?? "",
-                                     FileName = primaryFile["filename"]?.ToString() ?? "",
-                                     DownloadUrl = primaryFile["url"]?.ToString() ?? "",
-                                     Size = (long)(primaryFile["size"] ?? 0),
-                                     ReleaseDate = v["date_published"]?.ToString() ?? "",
-                                     VersionType = v["version_type"]?.ToString() ?? "release",
-                                     GameVersions = SafeJsonArray<string>(v, "game_versions"),
-                                     Loaders = SafeJsonArray<string>(v, "loaders"),
-                                     Downloads = (long)(v["downloads"] ?? 0),
-                                     Dependencies = SafeDependencies(v)
-                                 });
-                             }
-                         }
-                         catch { }
-                     }
-
-                     // 最后一页（不满一页）就收工
-                     if (jsonArray.Count < VersionPageSize) break;
-                 }
-
-                 SetCache(cacheKey, files);
-                 return files;
-             }
-             catch
-             {
-                 return new List<ModFile>();
-             }
+                if (files.Count > 0 || LastError == null)
+                    SetCache(cacheKey, files);
+                return files;
+            }
+            catch
+            {
+                return new List<ModFile>();
+            }
         }
+
         public async Task<ModFile?> GetVersionByHashAsync(string hash, string algorithm = "sha1")
         {
             try
             {
-                var response = await GetHttpClient().GetAsync($"version_file/{hash}?algorithm={algorithm}").ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode) return null;
+                string? jsonStr = await GetStringWithFallbackAsync($"version_file/{hash}?algorithm={algorithm}").ConfigureAwait(false);
+                if (string.IsNullOrEmpty(jsonStr)) return null;
 
-                var jsonStr = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 var v = JObject.Parse(jsonStr);
-                
                 var primaryFile = v["files"]?.FirstOrDefault(f => (bool?)f["primary"] == true) ?? v["files"]?.FirstOrDefault();
                 if (primaryFile == null) return null;
 
@@ -273,7 +542,6 @@ namespace TsuruLauncher.Services.Ecosystem
                     FileName = primaryFile["filename"]?.ToString() ?? "",
                     DownloadUrl = primaryFile["url"]?.ToString() ?? "",
                     Size = (long)(primaryFile["size"] ?? 0),
-                    // We can add hashes here if needed for index
                     Hashes = new Dictionary<string, string>
                     {
                         { "sha1", primaryFile["hashes"]?["sha1"]?.ToString() ?? "" },
@@ -287,6 +555,76 @@ namespace TsuruLauncher.Services.Ecosystem
             }
         }
 
+        /// <summary>
+        /// 批量检查本地 Mod 更新：POST /v2/version_files/update（按 SHA-1 哈希一次查整个 mods 文件夹）。
+        /// </summary>
+        public async Task<List<ModUpdateInfo>> CheckModUpdatesBatchAsync(
+            Dictionary<string, string> sha1ToFilePath,
+            string? loader,
+            string? gameVersion,
+            CancellationToken ct = default)
+        {
+            var updates = new List<ModUpdateInfo>();
+            if (sha1ToFilePath == null || sha1ToFilePath.Count == 0) return updates;
+
+            var payload = new Dictionary<string, object>
+            {
+                ["hashes"] = sha1ToFilePath.Keys.ToArray(),
+                ["algorithm"] = "sha1",
+                ["loaders"] = string.IsNullOrWhiteSpace(loader)
+                    ? new[] { "fabric", "forge", "neoforge", "quilt" }
+                    : new[] { loader.Trim().ToLowerInvariant() },
+                ["game_versions"] = string.IsNullOrWhiteSpace(gameVersion)
+                    ? Array.Empty<string>()
+                    : new[] { gameVersion.Trim() }
+            };
+
+            string body = JsonConvert.SerializeObject(payload);
+            string? respStr = await PostJsonWithFallbackAsync("version_files/update", body, ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(respStr)) return updates;
+
+            try
+            {
+                var root = JObject.Parse(respStr);
+                foreach (var prop in root.Properties())
+                {
+                    string oldSha1 = prop.Name;
+                    if (!sha1ToFilePath.TryGetValue(oldSha1, out var localPath)) continue;
+
+                    var v = prop.Value;
+                    var primaryFile = SafeGetPrimaryFile(v);
+                    if (primaryFile == null) continue;
+
+                    string newSha1 = primaryFile["hashes"]?["sha1"]?.ToString() ?? string.Empty;
+                    if (string.Equals(oldSha1, newSha1, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string downloadUrl = primaryFile["url"]?.ToString() ?? string.Empty;
+                    string newFileName = primaryFile["filename"]?.ToString() ?? string.Empty;
+                    if (string.IsNullOrEmpty(downloadUrl) || string.IsNullOrEmpty(newFileName)) continue;
+
+                    updates.Add(new ModUpdateInfo
+                    {
+                        FilePath = localPath,
+                        CurrentFileName = System.IO.Path.GetFileName(localPath),
+                        CurrentSha1 = oldSha1,
+                        ProjectId = v["project_id"]?.ToString() ?? string.Empty,
+                        NewVersionId = v["id"]?.ToString() ?? string.Empty,
+                        NewVersionNumber = v["version_number"]?.ToString() ?? v["name"]?.ToString() ?? "新版",
+                        NewFileName = newFileName,
+                        DownloadUrl = downloadUrl,
+                        FileSize = (long)(primaryFile["size"] ?? 0),
+                        NewSha1 = newSha1
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"[Modrinth] 解析批量 Mod 更新失败: {ex.Message}");
+            }
+
+            return updates;
+        }
+
         public async Task<ResourceDetail?> GetProjectDetailAsync(string projectId)
         {
             var cacheKey = $"detail_{projectId}";
@@ -295,12 +633,10 @@ namespace TsuruLauncher.Services.Ecosystem
 
             try
             {
-                var response = await GetHttpClient().GetAsync($"project/{projectId}").ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode) return null;
-                
-                var jsonStr = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                var json = JObject.Parse(jsonStr);
+                string? jsonStr = await GetStringWithFallbackAsync($"project/{projectId}").ConfigureAwait(false);
+                if (string.IsNullOrEmpty(jsonStr)) return null;
 
+                var json = JObject.Parse(jsonStr);
                 var rawType = json["project_type"]?.ToString() ?? "mod";
                 var publishedStr = json["published"]?.ToString();
                 var updatedStr = json["updated"]?.ToString();
@@ -317,19 +653,16 @@ namespace TsuruLauncher.Services.Ecosystem
                     Followers = (int)(json["followers"] ?? 0),
                     DateCreated = ParseModrinthDate(publishedStr),
                     DateModified = ParseModrinthDate(updatedStr),
-                    License = NonEmpty(SafeNavigateString(json, new[] { "license", "name" })) 
-                           ?? NonEmpty(SafeNavigateString(json, new[] { "license", "id" })) 
+                    License = NonEmpty(SafeNavigateString(json, new[] { "license", "name" }))
+                           ?? NonEmpty(SafeNavigateString(json, new[] { "license", "id" }))
                            ?? "Unknown",
                     Platform = ProjectPlatform.Modrinth,
                     Type = ParseProjectType(rawType),
                     WebUrl = $"https://modrinth.com/{rawType}/{json["slug"] ?? projectId}",
                     Categories = SafeJsonArray<string>(json, "categories"),
                     GameVersions = SafeJsonArray<string>(json, "game_versions"),
-                    // ⚠ 之前这里错把 client_side/server_side 当成 loaders —— 那是"支持的环境"，
-                    //   真正的加载器列表在 json["loaders"]（fabric / forge / neoforge / quilt …）。
                     Loaders = SafeJsonArray<string>(json, "loaders"),
                     GalleryImages = SafeGalleryImages(json),
-                    // 相关链接（Axolotl 右栏「相关链接」区）
                     SourceUrl = json["source_url"]?.ToString() ?? string.Empty,
                     IssuesUrl = json["issues_url"]?.ToString() ?? string.Empty,
                     WikiUrl = json["wiki_url"]?.ToString() ?? string.Empty,
@@ -341,19 +674,15 @@ namespace TsuruLauncher.Services.Ecosystem
                 detail.IsClientSideOnly = json["client_side"]?.ToString() == "required";
                 detail.IsServerSideOnly = json["server_side"]?.ToString() == "required";
 
-                // 作者：GET /team/{teamId}/members（project 详情里只有 team id）
-                // ⚠ 没有 /team/{id} 这个路由（实测 404），团队名在公开 v2 API 里拿不到 ——
-                //   Axolotl 显示的 "CaffeineMC" 来自它自己的后端。这里退而求其次取
-                //   「Project Lead」（Sodium → jellysquid3），至少不会是空串。
                 try
                 {
                     string teamId = json["team"]?.ToString() ?? string.Empty;
                     if (!string.IsNullOrEmpty(teamId))
                     {
-                        var tr = await GetHttpClient().GetAsync($"team/{teamId}/members").ConfigureAwait(false);
-                        if (tr.IsSuccessStatusCode)
+                        string? teamJson = await GetStringWithFallbackAsync($"team/{teamId}/members").ConfigureAwait(false);
+                        if (!string.IsNullOrEmpty(teamJson))
                         {
-                            var arr = JArray.Parse(await tr.Content.ReadAsStringAsync().ConfigureAwait(false));
+                            var arr = JArray.Parse(teamJson);
                             var list = new List<ResourceAuthor>();
                             foreach (var m in arr)
                             {
@@ -493,7 +822,7 @@ namespace TsuruLauncher.Services.Ecosystem
                     {
                         ProjectId = d["project_id"]?.ToString() ?? string.Empty,
                         VersionId = d["version_id"]?.ToString() ?? string.Empty,
-                        FileName = d["file_name"]?.ToString() ?? string.Empty,   // ⚠ Modrinth 的键是 file_name，不是 filename
+                        FileName = d["file_name"]?.ToString() ?? string.Empty,
                         DependencyType = d["dependency_type"]?.ToString() ?? "required"
                     });
                 }
@@ -525,8 +854,6 @@ namespace TsuruLauncher.Services.Ecosystem
             }
 
             if (DateTime.TryParse(dateStr, out var fallback)) return fallback;
-
-            System.Diagnostics.Debug.WriteLine($"[Modrinth] Failed to parse date: '{dateStr}'");
             return DateTime.Now;
         }
 

@@ -139,12 +139,14 @@ namespace TsuruLauncher.Controls
 
             var added = new GameDirectory
             {
-                Name = System.IO.Path.GetFileName(path),
+                Name = "自定义 · " + System.IO.Path.GetFileName(path),
                 Path = path,
                 IsDefault = false,
                 Source = DirectorySource.Manual
             };
-            _directories.Add(added);
+            VersionDetectionService.AddCustomDirectory(path);
+            if (!_directories.Any(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase)))
+                _directories.Add(added);
             CountText.Text = $"共 {_directories.Count} 个目录";
             Select(added);
         }

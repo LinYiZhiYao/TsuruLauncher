@@ -55,5 +55,10 @@ namespace TsuruLauncher.Services
         {
             Show(title, message, NotificationType.Warning);
         }
+
+        public void ShowInfo(string title, string message)
+        {
+            Show(title, message, NotificationType.Info);
+        }
     }
 }

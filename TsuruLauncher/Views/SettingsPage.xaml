@@ -42,7 +42,7 @@
                                 </Grid.ColumnDefinitions>
                                 
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="📁" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <ui:SymbolIcon Symbol="Folder24" FontSize="16" Margin="0,0,12,0" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     <TextBlock Text="{DynamicResource Settings_GamePath}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                 </StackPanel>
                                 
@@ -64,7 +64,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="📦" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <ui:SymbolIcon Symbol="Box24" FontSize="16" Margin="0,0,12,0" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     <TextBlock Text="{DynamicResource Settings_VersionIsolation}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                 </StackPanel>
                                 
@@ -113,11 +113,15 @@
                                     </Border>
                                 </StackPanel>
 
-                                <!-- accent swatches -->
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="强调色" Width="76" VerticalAlignment="Center" FontSize="12"
+                                <!-- accent swatches（Grid 约束 * 宽度，防止 WrapPanel 在水平 StackPanel 中无限延伸被裁切） -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="76"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="强调色" VerticalAlignment="Top" Margin="0,8,0,0" FontSize="12"
                                                Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <ListBox x:Name="AccentList"
+                                    <ListBox x:Name="AccentList" Grid.Column="1"
                                              Background="Transparent" BorderThickness="0"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              SelectionChanged="AccentList_SelectionChanged">
@@ -130,7 +134,9 @@
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal" ToolTip="{Binding DisplayName}">
                                                     <Border Width="22" Height="22" CornerRadius="11"
-                                                            Background="{Binding Preview}"/>
+                                                            Background="{Binding Preview}"
+                                                            BorderBrush="{DynamicResource GlassBorderHoverBrush}"
+                                                            BorderThickness="1"/>
                                                     <TextBlock Text="{Binding DisplayName}" FontSize="12" Margin="8,0,0,0"
                                                                VerticalAlignment="Center"
                                                                Foreground="{DynamicResource TextSecondaryBrush}"/>
@@ -139,7 +145,7 @@
                                         </ListBox.ItemTemplate>
                                         <ListBox.ItemContainerStyle>
                                             <Style TargetType="ListBoxItem">
-                                                <Setter Property="Margin" Value="0,0,10,0"/>
+                                                <Setter Property="Margin" Value="0,0,10,8"/>
                                                 <Setter Property="Cursor" Value="Hand"/>
                                                 <Setter Property="Template">
                                                     <Setter.Value>
@@ -206,7 +212,7 @@
                                             </Style>
                                         </ListBox.ItemContainerStyle>
                                     </ListBox>
-                                </StackPanel>
+                                </Grid>
 
                                 <!-- custom hex + system accent -->
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
@@ -257,7 +263,7 @@
                                 </Grid.ColumnDefinitions>
                                 
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="🖼️" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <ui:SymbolIcon Symbol="Image24" FontSize="16" Margin="0,0,12,0" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     <TextBlock Text="{DynamicResource Settings_BackgroundImage}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                 </StackPanel>
                                 
@@ -369,7 +375,7 @@
                         </Border>
 
                         <!-- Max Threads -->
-                        <Border Style="{StaticResource iOS26.SettingsItem}" BorderThickness="0">
+                        <Border Style="{StaticResource iOS26.SettingsItem}">
                              <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
@@ -380,6 +386,24 @@
                                     <TextBlock Text="{Binding ElementName=ThreadsSlider, Path=Value, StringFormat={}{0:F0}}" Style="{StaticResource iOS26.SettingsItem.Value}"/>
                                 </Grid>
                                 <Slider Grid.Row="1" x:Name="ThreadsSlider" Minimum="1" Maximum="128" Value="{Binding ConfigService.Settings.MaxDownloadThreads, Mode=TwoWay}" LargeChange="8" SmallChange="1" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="MaxThreads_ValueChanged" Style="{StaticResource iOS26.GlassSlider}"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Modrinth 国内 MCIM 镜像优先开关 -->
+                        <Border Style="{StaticResource iOS26.SettingsItem}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="优先使用国内 MCIM 资源镜像" Style="{StaticResource iOS26.SettingsItem.Title}"/>
+                                    <TextBlock Text="大幅加速资源页列表与图标加载（任一节点异常时仍自动无感回退）"
+                                               FontSize="11" Foreground="{DynamicResource TextDimBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="PreferModrinthMirrorToggle" Grid.Column="1"
+                                                 IsChecked="{Binding ConfigService.Settings.PreferModrinthMirror, Mode=TwoWay}"
+                                                 Checked="PreferModrinthMirror_Changed" Unchecked="PreferModrinthMirror_Changed"/>
                             </Grid>
                         </Border>
 
@@ -405,7 +429,7 @@
                         </Border>
 
                         <!-- CurseForge API Key（第二内容源） -->
-                        <Border Style="{StaticResource iOS26.SettingsItem}">
+                        <Border Style="{StaticResource iOS26.SettingsItem}" BorderThickness="0">
                             <StackPanel>
                                 <TextBlock Text="CurseForge API Key" Style="{StaticResource iOS26.SettingsItem.Title}" Margin="0,0,0,6"/>
                                 <TextBlock Text="在 console.curseforge.com 免费申请，填好后资源页即可切换到 CurseForge 内容源" FontSize="11" Foreground="{DynamicResource TextDimBrush}" Margin="0,0,0,6" TextWrapping="Wrap"/>
@@ -506,6 +530,24 @@
                                     <ComboBoxItem Content="{DynamicResource Settings_Priority_Normal}"/>
                                     <ComboBoxItem Content="{DynamicResource Settings_Priority_High}"/>
                                 </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <!-- Java 21+ 分代 ZGC 加速 -->
+                        <Border Style="{StaticResource iOS26.SettingsItem}" BorderThickness="0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="Java 21+ 分代 ZGC 低延迟回收" Style="{StaticResource iOS26.SettingsItem.Title}"/>
+                                    <TextBlock Text="检测到 Java 21 及以上时自动切换 -XX:+UseZGC -XX:+ZGenerational，显著减少大型整合包 GC 掉帧"
+                                               FontSize="11" Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="GenerationalZgcToggle" Grid.Column="1"
+                                                 IsChecked="{Binding ConfigService.Settings.UseGenerationalZgc, Mode=TwoWay}"
+                                                 Checked="GenerationalZgc_Changed" Unchecked="GenerationalZgc_Changed"/>
                             </Grid>
                         </Border>
 
@@ -610,7 +652,7 @@
                                 </Grid.ColumnDefinitions>
                                 
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="☕" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <ui:SymbolIcon Symbol="DeveloperBoard24" FontSize="16" Margin="0,0,12,0" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     <TextBlock Text="{DynamicResource Settings_JavaRuntime}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                 </StackPanel>
                                 
@@ -762,8 +804,8 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <!-- Avatar placeholder -->
-                                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="{StaticResource RadiusLarge}" Background="{DynamicResource GlassHeavyBrush}" Margin="0,0,12,0">
-                                                <TextBlock Text="👤" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="{StaticResource RadiusLarge}" Background="{DynamicResource AccentGlassMediumBrush}" Margin="0,0,12,0">
+                                                <ui:SymbolIcon Symbol="Person24" FontSize="15" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                                             </Border>
                                             
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -881,7 +923,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="🔒" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <ui:SymbolIcon Symbol="ShieldLock24" FontSize="16" Margin="0,0,12,0" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     <StackPanel>
                                         <TextBlock Text="{DynamicResource Settings_PrivacyMode}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                         <TextBlock Text="{DynamicResource Settings_PrivacyDesc}" FontSize="11" Opacity="0.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -899,7 +941,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="🔑" FontSize="16" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <ui:SymbolIcon Symbol="Key24" FontSize="16" Margin="0,0,12,0" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                     <TextBlock Text="{DynamicResource Settings_TokenStatus}" Style="{StaticResource iOS26.SettingsItem.Title}"/>
                                 </StackPanel>
                                 <TextBlock x:Name="TokenStatusText" Grid.Column="1" Text="-" FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
@@ -942,6 +984,23 @@
                             </Grid>
                         </Border>
                         
+                        <!-- 磁盘缓存管理 -->
+                        <Border Style="{StaticResource iOS26.SettingsItem}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="本地加速缓存（SWR / 图标 / 壁纸柔焦）" Style="{StaticResource iOS26.SettingsItem.Title}"/>
+                                    <TextBlock x:Name="DiskCacheSizeText" Text="正在计算缓存大小…" FontSize="11"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="清理缓存" Click="ClearDiskCache_Click"
+                                        Style="{StaticResource iOS26.SecondaryButton}" Height="32" Padding="14,0"/>
+                            </Grid>
+                        </Border>
+
                         <!-- Check Update -->
                          <Button Command="{Binding CheckUpdateCommand}" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand">
                              <Button.Template>

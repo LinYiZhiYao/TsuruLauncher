@@ -1,6 +1,6 @@
 using System;
-using TsuruLauncher.Controls;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -8,152 +8,213 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using Microsoft.Win32;
-using System.IO.Compression;
-using TsuruLauncher.ViewModels;
-using TsuruLauncher.Models;
-using TsuruLauncher.Services.Animation;
-using System.Diagnostics;
 using Newtonsoft.Json.Linq;
+using TsuruLauncher.Controls;
+using TsuruLauncher.Models;
 using TsuruLauncher.Services;
+using TsuruLauncher.Services.Animation;
+using TsuruLauncher.ViewModels;
+using Wpf.Ui.Controls;
+using Button = System.Windows.Controls.Button;
+using TextBlock = System.Windows.Controls.TextBlock;
 
 namespace TsuruLauncher.Views
 {
     public partial class VersionSettingsPage : Page
     {
-        private GameInstance _version;
-        private VersionSettings? _settings;
-        private string _startTab = "overview";
-        private string _customJvmArgs = string.Empty;
-        private TextBox? _jvmArgsBox;
-        private ComboBox? _javaCombo;
+        private readonly GameInstance _version;
+        private VersionSettings _settings = new();
+        private string _startTab = "general";
+        private string _currentTabTag = "general";
+        private bool _syncingUi;
+        private int _jvmPresetCursor;
+
+        private static readonly (string Name, string Args)[] JvmPresets =
+        {
+            ("Java 21+ 分代 ZGC（极低卡顿）", "-XX:+UseZGC -XX:+ZGenerational -XX:+AlwaysPreTouch"),
+            ("Aikar G1GC（大型整合包推荐）", "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M"),
+            ("极简低内存占用", "-XX:+UseG1GC -XX:MaxGCPauseMillis=100 -XX:G1ReservePercent=15")
+        };
 
         public VersionSettingsPage(GameInstance version)
         {
-            InitializeComponent();
             _version = version;
+            _syncingUi = true;
+            InitializeComponent();
+            Loaded += (_, __) => RefreshMemoryBarVisual();
             InitializePage();
         }
 
         public VersionSettingsPage(GameInstance version, string startTab) : this(version)
         {
-            _startTab = startTab;
-            // ⚠ 链式构造里 this(version) 已经把 InitializePage() 跑完了，
-            //   而那时 _startTab 还是默认的 "overview" —— 所以装完加载器跳「Mod管理」
-            //   永远停在概览。这里必须再显式切一次。
+            _startTab = NormalizeTab(startTab);
             ApplyStartTab();
         }
 
-        /// <summary>内存模式变化时刷新内存滑块的可用状态（由设置页构建时赋值）。</summary>
-        private Action? _applyMemoryModeAvailability;
-
-        /// <summary>按 _startTab 决定初始页签（InitializePage 与两参构造都会调）。</summary>
-        private void ApplyStartTab()
+        private static string NormalizeTab(string? tab) => (tab ?? "general").ToLowerInvariant() switch
         {
-            if (_startTab == "mods")
-            {
-                Dispatcher.BeginInvoke(() => TabButton_Click(TabMods, new RoutedEventArgs()));
-            }
-            else
-            {
-                ShowOverviewTab();
-            }
-        }
+            "overview" or "general" => "general",
+            "install" => "install",
+            "mods" or "content" => "mods",
+            "window" => "window",
+            "java" or "settings" => "java",
+            "hooks" or "maintenance" => "hooks",
+            _ => "general"
+        };
 
         private void InitializePage()
         {
             _settings = LoadVersionSettings(_version.Id);
-            
-            SubtitleText.Text = _version.Id;
-
+            HeaderVersionName.Text = _version.Id;
+            BindAllControlsFromSettings();
             ApplyStartTab();
         }
 
-        private void BackButton_Click(object sender, RoutedEventArgs e)
+        private void ApplyStartTab()
         {
-            SaveVersionSettings();
-            if (NavigationService.CanGoBack) NavigationService.GoBack();
+            RadioButton target = _startTab switch
+            {
+                "install" => TabInstall,
+                "mods" => TabMods,
+                "window" => TabWindow,
+                "java" => TabJava,
+                "hooks" => TabHooks,
+                _ => TabGeneral
+            };
+            target.IsChecked = true;
+            ShowTab(_startTab, animate: false);
         }
 
-
+        // ═════════════════════════ 配置读写（全字段落盘 tsuru_profile.json） ═════════════════════════
 
         private VersionSettings LoadVersionSettings(string versionId)
         {
-            var settings = new VersionSettings
+            var s = new VersionSettings
             {
                 VersionId = versionId,
                 CustomName = _version.Id,
                 VersionIsolation = true,
-                MemoryMode = MemoryAllocation.Auto,
+                MemoryMode = MemoryAllocation.FollowGlobal,
                 MinMemoryMB = 512,
-                MaxMemoryMB = 4096
+                MaxMemoryMB = 4096,
+                WindowWidth = 854,
+                WindowHeight = 480,
+                UpdateChannel = "release",
+                LaunchTimeoutSeconds = 60
             };
 
             try
             {
-                string configPath = Services.GameService.ResolveProfilePath(_version.GameDir);
+                string configPath = GameService.ResolveProfilePath(_version.GameDir);
                 if (File.Exists(configPath))
                 {
                     var json = JObject.Parse(File.ReadAllText(configPath));
                     if (json.ContainsKey("UseGlobalSettings"))
-                        settings.MemoryMode = (bool?)json["UseGlobalSettings"] == false
-                            ? MemoryAllocation.Custom
-                            : MemoryAllocation.FollowGlobal;
-                    if (json.ContainsKey("CustomMemoryMb")) settings.MaxMemoryMB = (int?)json["CustomMemoryMb"] ?? 4096;
-                    if (json.ContainsKey("CustomMinMemoryMb")) settings.MinMemoryMB = (int?)json["CustomMinMemoryMb"] ?? 512;
-                    if (json.ContainsKey("CustomJavaPath")) settings.JavaPath = json["CustomJavaPath"]?.ToString() ?? "";
-                    if (json.ContainsKey("CustomJvmArgs")) _customJvmArgs = json["CustomJvmArgs"]?.ToString() ?? "";
-                    if (json.ContainsKey("WindowTitle")) settings.WindowTitle = json["WindowTitle"]?.ToString() ?? "";
-                    if (json.ContainsKey("CustomInfo")) settings.CustomInfo = json["CustomInfo"]?.ToString() ?? "";
-                    if (json.ContainsKey("GameArgs")) settings.GameArgs = json["GameArgs"]?.ToString() ?? "";
-                    if (json.ContainsKey("PreLaunchCommand")) settings.PreLaunchCommand = json["PreLaunchCommand"]?.ToString() ?? "";
-                    if (json.ContainsKey("VersionIsolation")) settings.VersionIsolation = (bool?)json["VersionIsolation"] ?? true;
-                    if (json.ContainsKey("MemoryOptimize")) settings.MemoryOptimizeIndex = (int?)json["MemoryOptimize"] ?? 0;
-                    if (json.ContainsKey("DisableModUpdate")) settings.DisableModUpdate = (bool?)json["DisableModUpdate"] ?? false;
-                    if (json.ContainsKey("IgnoreJavaCompatibility")) settings.IgnoreJavaCompatibility = (bool?)json["IgnoreJavaCompatibility"] ?? false;
-                    if (json.ContainsKey("DisableFileVerify")) settings.DisableFileVerify = (bool?)json["DisableFileVerify"] ?? false;
-                    if (json.ContainsKey("DisableLaunchWrapper")) settings.DisableLaunchWrapper = (bool?)json["DisableLaunchWrapper"] ?? false;
+                        s.MemoryMode = (bool?)json["UseGlobalSettings"] == false ? MemoryAllocation.Custom : MemoryAllocation.FollowGlobal;
+                    if (json.ContainsKey("CustomMemoryMb")) s.MaxMemoryMB = Math.Max(512, (int?)json["CustomMemoryMb"] ?? 4096);
+                    if (json.ContainsKey("CustomMinMemoryMb")) s.MinMemoryMB = Math.Max(256, (int?)json["CustomMinMemoryMb"] ?? 512);
+                    if (json.ContainsKey("CustomJavaPath")) s.JavaPath = json["CustomJavaPath"]?.ToString() ?? "";
+                    if (json.ContainsKey("CustomJvmArgs")) s.Description = json["CustomJvmArgs"]?.ToString() ?? "";
+                    if (json.ContainsKey("WindowTitle")) s.WindowTitle = json["WindowTitle"]?.ToString() ?? "";
+                    if (json.ContainsKey("CustomInfo")) s.CustomInfo = json["CustomInfo"]?.ToString() ?? "";
+                    if (json.ContainsKey("GameArgs")) s.GameArgs = json["GameArgs"]?.ToString() ?? "";
+                    if (json.ContainsKey("PreLaunchCommand")) s.PreLaunchCommand = json["PreLaunchCommand"]?.ToString() ?? "";
+                    if (json.ContainsKey("VersionIsolation")) s.VersionIsolation = (bool?)json["VersionIsolation"] ?? true;
+                    if (json.ContainsKey("DisableModUpdate")) s.DisableModUpdate = (bool?)json["DisableModUpdate"] ?? false;
+                    if (json.ContainsKey("IgnoreJavaCompatibility")) s.IgnoreJavaCompatibility = (bool?)json["IgnoreJavaCompatibility"] ?? false;
+                    if (json.ContainsKey("DisableFileVerify")) s.DisableFileVerify = (bool?)json["DisableFileVerify"] ?? false;
+                    if (json.ContainsKey("DisableLaunchWrapper")) s.DisableLaunchWrapper = (bool?)json["DisableLaunchWrapper"] ?? false;
+
+                    if (json.ContainsKey("CustomIconPath")) s.IconPath = json["CustomIconPath"]?.ToString() ?? "";
+                    if (json.ContainsKey("UpdateChannel")) s.UpdateChannel = json["UpdateChannel"]?.ToString() ?? "release";
+                    if (json.ContainsKey("CustomWindowSettings")) s.CustomWindowSettings = (bool?)json["CustomWindowSettings"] ?? false;
+                    if (json.ContainsKey("CustomWindowWidth")) s.WindowWidth = Math.Max(320, (int?)json["CustomWindowWidth"] ?? 854);
+                    if (json.ContainsKey("CustomWindowHeight")) s.WindowHeight = Math.Max(240, (int?)json["CustomWindowHeight"] ?? 480);
+                    if (json.ContainsKey("CustomFullscreen")) s.Fullscreen = (bool?)json["CustomFullscreen"] ?? false;
+                    if (json.ContainsKey("CustomMaximizeWindow")) s.MaximizeWindow = (bool?)json["CustomMaximizeWindow"] ?? false;
+                    if (json.ContainsKey("UseCustomJava")) s.UseCustomJava = (bool?)json["UseCustomJava"] ?? !string.IsNullOrWhiteSpace(s.JavaPath);
+                    if (json.ContainsKey("UseCustomJvmArgs")) s.UseCustomJvmArgs = (bool?)json["UseCustomJvmArgs"] ?? !string.IsNullOrWhiteSpace(s.Description);
+                    if (json.ContainsKey("CustomEnvVars")) s.CustomEnvVars = json["CustomEnvVars"]?.ToString() ?? "";
+                    s.UseCustomEnvVars = !string.IsNullOrWhiteSpace(s.CustomEnvVars);
+                    if (json.ContainsKey("UseCustomHooks")) s.UseCustomHooks = (bool?)json["UseCustomHooks"] ?? !string.IsNullOrWhiteSpace(s.PreLaunchCommand);
+                    if (json.ContainsKey("LaunchTimeoutSeconds")) s.LaunchTimeoutSeconds = Math.Clamp((int?)json["LaunchTimeoutSeconds"] ?? 60, 30, 600);
+                    s.UseCustomTimeout = s.LaunchTimeoutSeconds != 60;
                 }
             }
             catch { }
 
-            return settings;
+            return s;
         }
 
         private void SaveVersionSettings()
         {
             try
             {
-                var json = new JObject();
-                json["UseGlobalSettings"] = _settings?.MemoryMode == MemoryAllocation.Custom ? false : true;
-                json["CustomMemoryMb"] = _settings?.MaxMemoryMB ?? 4096;
-                json["CustomMinMemoryMb"] = _settings?.MinMemoryMB ?? 512;
-                json["CustomJavaPath"] = _settings?.JavaPath ?? "";
-                json["CustomJvmArgs"] = _customJvmArgs ?? "";
-                // ⚠ 这几项以前**根本没写进文件**：版本设置页上改了「窗口标题 / 自定义信息 /
-                //   游戏参数 / 启动前命令 / 版本隔离」，保存时不落盘、启动时也不读，
-                //   等于界面上摆了一批假控件。现在全部落盘，并由 GameService / LaunchService 真正读取。
-                json["WindowTitle"] = _settings?.WindowTitle ?? "";
-                json["CustomInfo"] = _settings?.CustomInfo ?? "";
-                json["GameArgs"] = _settings?.GameArgs ?? "";
-                json["PreLaunchCommand"] = _settings?.PreLaunchCommand ?? "";
-                json["VersionIsolation"] = _settings?.VersionIsolation ?? true;
-                json["MemoryOptimize"] = _settings?.MemoryOptimizeIndex ?? 0;
-                json["DisableModUpdate"] = _settings?.DisableModUpdate ?? false;
-                json["IgnoreJavaCompatibility"] = _settings?.IgnoreJavaCompatibility ?? false;
-                json["DisableFileVerify"] = _settings?.DisableFileVerify ?? false;
-                json["DisableLaunchWrapper"] = _settings?.DisableLaunchWrapper ?? false;
+                // 同步写回内存 GameInstance 对象，避免本次不重启启动器时取到旧值
+                _version.UseGlobalSettings = _settings.MemoryMode != MemoryAllocation.Custom;
+                _version.CustomMemoryMb = _settings.MaxMemoryMB;
+                _version.CustomMinMemoryMb = _settings.MinMemoryMB;
+                _version.CustomJavaPath = _settings.UseCustomJava ? _settings.JavaPath : "";
+                _version.CustomJvmArgs = _settings.UseCustomJvmArgs ? _settings.Description : "";
+                _version.WindowTitle = _settings.WindowTitle;
+                _version.GameArgs = _settings.GameArgs;
+                _version.PreLaunchCommand = _settings.UseCustomHooks ? _settings.PreLaunchCommand : "";
+                _version.DisableModUpdate = _settings.DisableModUpdate;
+                _version.IgnoreJavaCompatibility = _settings.IgnoreJavaCompatibility;
+                _version.DisableFileVerify = _settings.DisableFileVerify;
+                _version.DisableLaunchWrapper = _settings.DisableLaunchWrapper;
+                _version.CustomIconPath = _settings.IconPath;
+                _version.UpdateChannel = _settings.UpdateChannel;
+                _version.CustomWindowSettings = _settings.CustomWindowSettings;
+                _version.CustomWindowWidth = _settings.WindowWidth;
+                _version.CustomWindowHeight = _settings.WindowHeight;
+                _version.CustomFullscreen = _settings.Fullscreen;
+                _version.CustomMaximizeWindow = _settings.MaximizeWindow;
+                _version.UseCustomJava = _settings.UseCustomJava;
+                _version.UseCustomJvmArgs = _settings.UseCustomJvmArgs;
+                _version.CustomEnvVars = _settings.UseCustomEnvVars ? _settings.CustomEnvVars : "";
+                _version.UseCustomHooks = _settings.UseCustomHooks;
+                _version.LaunchTimeoutSeconds = _settings.UseCustomTimeout ? _settings.LaunchTimeoutSeconds : 60;
 
-                string configPath = Path.Combine(_version.GameDir, Services.GameService.ProfileFileName);
-                File.WriteAllText(configPath, json.ToString());
+                var json = new JObject
+                {
+                    ["UseGlobalSettings"] = _version.UseGlobalSettings,
+                    ["CustomMemoryMb"] = _settings.MaxMemoryMB,
+                    ["CustomMinMemoryMb"] = _settings.MinMemoryMB,
+                    ["CustomJavaPath"] = _settings.JavaPath,
+                    ["CustomJvmArgs"] = _settings.Description,
+                    ["WindowTitle"] = _settings.WindowTitle,
+                    ["CustomInfo"] = _settings.CustomInfo,
+                    ["GameArgs"] = _settings.GameArgs,
+                    ["PreLaunchCommand"] = _settings.PreLaunchCommand,
+                    ["VersionIsolation"] = _settings.VersionIsolation,
+                    ["DisableModUpdate"] = _settings.DisableModUpdate,
+                    ["IgnoreJavaCompatibility"] = _settings.IgnoreJavaCompatibility,
+                    ["DisableFileVerify"] = _settings.DisableFileVerify,
+                    ["DisableLaunchWrapper"] = _settings.DisableLaunchWrapper,
+                    ["CustomIconPath"] = _settings.IconPath,
+                    ["UpdateChannel"] = _settings.UpdateChannel,
+                    ["CustomWindowSettings"] = _settings.CustomWindowSettings,
+                    ["CustomWindowWidth"] = _settings.WindowWidth,
+                    ["CustomWindowHeight"] = _settings.WindowHeight,
+                    ["CustomFullscreen"] = _settings.Fullscreen,
+                    ["CustomMaximizeWindow"] = _settings.MaximizeWindow,
+                    ["UseCustomJava"] = _settings.UseCustomJava,
+                    ["UseCustomJvmArgs"] = _settings.UseCustomJvmArgs,
+                    ["CustomEnvVars"] = _settings.CustomEnvVars,
+                    ["UseCustomHooks"] = _settings.UseCustomHooks,
+                    ["LaunchTimeoutSeconds"] = _settings.LaunchTimeoutSeconds
+                };
 
-                // 迁移：删掉 v1.x 的旧文件名，避免下次又读到旧数据
+                Directory.CreateDirectory(_version.GameDir);
+                string configPath = Path.Combine(_version.GameDir, GameService.ProfileFileName);
+                File.WriteAllText(configPath, json.ToString(Newtonsoft.Json.Formatting.Indented));
+
                 try
                 {
-                    string legacyPath = Path.Combine(_version.GameDir, Services.GameService.LegacyProfileFileName);
+                    string legacyPath = Path.Combine(_version.GameDir, GameService.LegacyProfileFileName);
                     if (File.Exists(legacyPath)) File.Delete(legacyPath);
                 }
                 catch { }
@@ -161,1867 +222,1147 @@ namespace TsuruLauncher.Views
             catch { }
         }
 
-        /// <summary>当前已经显示过的标签；重复点同一个标签直接吞掉（旧实现靠 IsEnabled=false 做到这点）。</summary>
-        private string? _currentTabTag;
+        private void BindAllControlsFromSettings()
+        {
+            _syncingUi = true;
+            try
+            {
+                // 1. 通用
+                GeneralNameBox.Text = _version.Id;
+                GeneralGameDirText.Text = _version.GameDir;
+                GeneralGameDirText.ToolTip = _version.GameDir;
+                GeneralIsolationSwitch.IsChecked = _settings.VersionIsolation;
+                ApplyIconPreview(_settings.IconPath);
+
+                ChannelRelease.IsChecked = _settings.UpdateChannel == "release";
+                ChannelBeta.IsChecked = _settings.UpdateChannel == "beta";
+                ChannelAlpha.IsChecked = _settings.UpdateChannel == "alpha";
+                UpdateChannelHint(_settings.UpdateChannel);
+
+                // 2. 安装信息
+                InstallPlatformText.Text = DetectLoaderDisplayName(_version);
+                InstallGameVerText.Text = InferMinecraftVersion(_version.Id) ?? _version.Id;
+                InstallJavaReqText.Text = $"Java {Math.Max(8, _version.RequiredJavaVersion)}+";
+                var mainVm = Application.Current?.MainWindow?.DataContext as MainViewModel;
+                InstallPlayStatText.Text = mainVm != null
+                    ? $"{mainVm.PlayTimeText} · 启动 {mainVm.LaunchCountText} 次 · 上次 {mainVm.LastPlayedText}"
+                    : "尚未游玩";
+
+                // 4. 游戏窗口
+                ChkCustomWindow.IsChecked = _settings.CustomWindowSettings;
+                SwitchFullscreen.IsChecked = _settings.Fullscreen;
+                SwitchMaximize.IsChecked = _settings.MaximizeWindow;
+                WindowWidthBox.Text = _settings.WindowWidth.ToString();
+                WindowHeightBox.Text = _settings.WindowHeight.ToString();
+                WindowTitleBox.Text = _settings.WindowTitle;
+                SyncWindowFieldsState();
+
+                // 5. Java 及内存
+                ChkCustomJava.IsChecked = _settings.UseCustomJava;
+                string displayJava = !string.IsNullOrWhiteSpace(_settings.JavaPath)
+                    ? _settings.JavaPath
+                    : (ConfigService.Instance.Settings.JavaPath ?? "");
+                JavaPathBox.Text = displayJava;
+                JavaPathBox.IsEnabled = _settings.UseCustomJava;
+                RefreshJavaValidityBadge(displayJava);
+
+                var (totalMb, _, _) = LaunchService.GetSystemMemorySnapshotMB();
+                long sliderMax = Math.Max(4096, totalMb);
+                RamSlider.Maximum = sliderMax;
+                RamMaxLabel.Text = $"{sliderMax} MB";
+                ChkCustomMemory.IsChecked = _settings.MemoryMode == MemoryAllocation.Custom;
+                int effectiveGlobalRam = Math.Clamp(Math.Max(1024, ConfigService.Instance.Settings.MaxRam), 512, (int)sliderMax);
+                int curRam = _settings.MemoryMode == MemoryAllocation.Custom
+                    ? Math.Clamp(_settings.MaxMemoryMB, 512, (int)sliderMax)
+                    : effectiveGlobalRam;
+                RamSlider.Value = curRam;
+                RamNumericBox.Text = curRam.ToString();
+                SyncMemoryControlsState();
+                RefreshMemoryBarVisual();
+
+                ChkCustomJvmArgs.IsChecked = _settings.UseCustomJvmArgs;
+                JvmArgsInput.Text = _settings.Description;
+                JvmArgsInput.IsEnabled = _settings.UseCustomJvmArgs;
+
+                ChkCustomEnv.IsChecked = _settings.UseCustomEnvVars;
+                EnvVarsInput.Text = _settings.CustomEnvVars;
+                EnvVarsInput.IsEnabled = _settings.UseCustomEnvVars;
+
+                // 6. 启动准备
+                ChkCustomHooks.IsChecked = _settings.UseCustomHooks;
+                ChkCustomTimeout.IsChecked = _settings.UseCustomTimeout;
+                HookTimeoutBox.Text = _settings.LaunchTimeoutSeconds.ToString();
+                PreLaunchCmdBox.Text = _settings.PreLaunchCommand;
+                ExtraGameArgsBox.Text = _settings.GameArgs;
+                SyncHooksFieldsState();
+
+                SwitchIgnoreJava.IsChecked = _settings.IgnoreJavaCompatibility;
+                SwitchDisableVerify.IsChecked = _settings.DisableFileVerify;
+                SwitchDisableModUpdate.IsChecked = _settings.DisableModUpdate;
+            }
+            finally
+            {
+                _syncingUi = false;
+            }
+        }
+
+        // ═════════════════════════ 导航切换（平滑液态淡入 + 微上浮） ═════════════════════════
 
         private void TabButton_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is RadioButton button && button.Tag is string tag)
-            {
-                // 选中态 = 容器里的纵向滑动指示块（seg:SegmentedIndicator Axis=Vertical），
-                // 这里只负责把 GroupName 里的选中项切过去 + 换内容。
-                if (!button.IsChecked.GetValueOrDefault())
-                    button.IsChecked = true;
-
-                if (string.Equals(_currentTabTag, tag, StringComparison.Ordinal)) return;
-
-                switch (tag)
-                {
-                    case "overview": SwitchToTab(tag, () => ShowOverviewTab()); break;
-                    case "settings": SwitchToTab(tag, () => ShowSettingsTab()); break;
-                    case "mods": SwitchToTab(tag, () => ShowModsTab()); break;
-                    case "export": SwitchToTab(tag, () => ShowExportTab()); break;
-                    case "maintenance": SwitchToTab(tag, () => ShowMaintenanceTab()); break;
-                }
-            }
+            if (sender is not RadioButton rb || rb.Tag is not string tag) return;
+            if (string.Equals(_currentTabTag, tag, StringComparison.Ordinal)) return;
+            ShowTab(tag, animate: true);
         }
 
-        /// <summary>
-        /// 标签切换：① 先清空内容区（保证不残留上一个标签的内容）→ ② 构建新内容 →
-        /// ③ 用 Axolotl 的内容淡入进场（进入 180ms ease + 28ms 步长 / 168ms 上限的错峰，
-        /// 起点 translateY(-6px)，见 AXOLOTL_MOTION_PARAMS.md §1 / §7）。
-        ///
-        /// 构建异常不再被吞掉：写进 TsuruLauncher.log —— 之前这里出错只会得到一个空白标签页。
-        /// 另外，<paramref name="loadAction"/> 里的 Show...Tab 方法必须自己把内容 Add 进
-        /// <see cref="ContentArea"/>；只 return 一个 UIElement 而不 Add 的话，
-        /// 因为这里是 <see cref="Action"/>，返回值会被直接丢掉。
-        /// </summary>
-        private void SwitchToTab(string tag, Action loadAction)
+        private void ShowTab(string tag, bool animate)
         {
             _currentTabTag = tag;
-            ContentArea.Children.Clear();
+            RightScroll.ScrollToTop();
 
+            FrameworkElement active = tag switch
+            {
+                "install" => PanelInstall,
+                "mods" => PanelContent,
+                "window" => PanelWindow,
+                "java" => PanelJava,
+                "hooks" => PanelHooks,
+                _ => PanelGeneral
+            };
+
+            PanelGeneral.Visibility = ReferenceEquals(active, PanelGeneral) ? Visibility.Visible : Visibility.Collapsed;
+            PanelInstall.Visibility = ReferenceEquals(active, PanelInstall) ? Visibility.Visible : Visibility.Collapsed;
+            PanelContent.Visibility = ReferenceEquals(active, PanelContent) ? Visibility.Visible : Visibility.Collapsed;
+            PanelWindow.Visibility = ReferenceEquals(active, PanelWindow) ? Visibility.Visible : Visibility.Collapsed;
+            PanelJava.Visibility = ReferenceEquals(active, PanelJava) ? Visibility.Visible : Visibility.Collapsed;
+            PanelHooks.Visibility = ReferenceEquals(active, PanelHooks) ? Visibility.Visible : Visibility.Collapsed;
+
+            if (tag == "mods") ShowContentTab(_contentCategory);
+            if (tag == "java") RefreshMemoryBarVisual();
+
+            if (animate)
+                PageTransition.PlayContentFadeIn(active, staggerChildren: false, offsetY: 14, fromScale: 0.99);
+        }
+
+        private void BackButton_Click(object sender, RoutedEventArgs e)
+        {
+            SaveVersionSettings();
+            if (NavigationService?.CanGoBack == true) NavigationService.GoBack();
+            else if (Application.Current.MainWindow is MainWindow mw) mw.NavigateTo("home");
+        }
+
+        private void QuickLaunch_Click(object sender, RoutedEventArgs e)
+        {
+            SaveVersionSettings();
+            if (Application.Current.MainWindow is MainWindow { DataContext: MainViewModel vm })
+            {
+                var match = vm.GameVersions.FirstOrDefault(v => v.Id == _version.Id);
+                if (match != null)
+                {
+                    vm.SelectedVersion = match;
+                    if (vm.LaunchGameCommand.CanExecute(null))
+                        vm.LaunchGameCommand.Execute(null);
+                    return;
+                }
+            }
+            iOS26Dialog.Show("未找到对应版本，请返回主页选择版本。", "提示", DialogIcon.Warning);
+        }
+
+        // ═════════════════════════ 1. 通用 Tab 交互 ═════════════════════════
+
+        private void ApplyIconPreview(string? path)
+        {
             try
             {
-                loadAction();
+                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 192;
+                    bmp.UriSource = new Uri(path, UriKind.Absolute);
+                    bmp.EndInit();
+                    bmp.Freeze();
+
+                    BigIconImage.Source = bmp;
+                    BigIconImage.Visibility = Visibility.Visible;
+                    BigFallbackIcon.Visibility = Visibility.Collapsed;
+
+                    HeaderIconImage.Source = bmp;
+                    HeaderIconImage.Visibility = Visibility.Visible;
+                    HeaderFallbackIcon.Visibility = Visibility.Collapsed;
+                    return;
+                }
+            }
+            catch { }
+
+            BigIconImage.Visibility = Visibility.Collapsed;
+            BigFallbackIcon.Visibility = Visibility.Visible;
+            HeaderIconImage.Visibility = Visibility.Collapsed;
+            HeaderFallbackIcon.Visibility = Visibility.Visible;
+        }
+
+        private void PickIcon_Click(object sender, MouseButtonEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "选择实例自定义图标",
+                Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp"
+            };
+            if (dlg.ShowDialog() != true) return;
+            try
+            {
+                Directory.CreateDirectory(_version.GameDir);
+                string ext = Path.GetExtension(dlg.FileName);
+                string dest = Path.Combine(_version.GameDir, "tsuru_icon" + ext);
+                File.Copy(dlg.FileName, dest, overwrite: true);
+                _settings.IconPath = dest;
+                ApplyIconPreview(dest);
+                SaveVersionSettings();
             }
             catch (Exception ex)
             {
-                Utilities.Logger.LogError(ex, "VersionSettingsPage.SwitchToTab(" + tag + ")");
+                iOS26Dialog.Show($"更换图标失败：{ex.Message}", "错误", DialogIcon.Error);
             }
-
-            if (ContentArea.Children.Count == 0)
-            {
-                Utilities.Logger.LogWarning("[VersionSettingsPage] 标签内容为空，回退到提示卡 tab=" + tag);
-                ContentArea.Children.Add(CreateNotice("这个标签页暂时没有可显示的内容。", Themed("WarningBrush")));
-            }
-
-            int animated = 0;
-            foreach (UIElement content in ContentArea.Children)
-            {
-                if (content is not FrameworkElement element) continue;
-                PageTransition.PlayContentFadeIn(element, staggerChildren: true);
-                if (PageTransition.IsAnimating(element)) animated++;
-            }
-
-            // 每次切换都留一行证据：内容块数量 + 淡入时钟是否真的起来了（排查「点了没反应」用）
-            Utilities.Logger.LogInfo("[VersionSettingsPage] tab=" + tag
-                + " roots=" + ContentArea.Children.Count
-                + " animated=" + animated
-                + " enter=opacity " + AxolotlMotion.PageEnterFadeMs + "ms ease"
-                + " + scale " + AxolotlMotion.ContentSwitchFromScale + "->1"
-                + " + translateY " + AxolotlMotion.ContentSwitchOffsetPx + "px->0"
-                + " over " + AxolotlMotion.ContentSwitchMs + "ms cubic-bezier(0.15,1.4,0.64,0.96)"
-                + " stagger=" + AxolotlMotion.StaggerStepMs + "ms/" + AxolotlMotion.StaggerCapMs + "ms"
-                + " (was pure-fade 180ms, no move)"
-                + " motion=" + PageTransition.AnimationsEnabled);
         }
 
-        private void ShowMaintenanceTab()
+        private void ResetIcon_Click(object sender, RoutedEventArgs e)
         {
-            ContentArea.Children.Clear();
-            StackPanel stackPanel = new StackPanel();
-            stackPanel.Children.Add(CreateSectionHeader("版本维护"));
-            Border border = new Border
-            {
-                Background = Themed("Surface4Brush"),
-                CornerRadius = new CornerRadius(20.0),
-                Padding = new Thickness(20.0),
-                Margin = new Thickness(0.0, 0.0, 0.0, 20.0)
-            };
-            StackPanel stackPanel2 = new StackPanel();
-            stackPanel2.Children.Add(new TextBlock
-            {
-                Text = "⚠\ufe0f 危险操作区",
-                Foreground = Utilities.ThemeBrush.Get("WarningBrush"),
-                FontWeight = FontWeights.Bold,
-                Margin = new Thickness(0.0, 0.0, 0.0, 15.0)
-            });
-            stackPanel2.Children.Add(CreateActionButton("\ud83d\uddd1\ufe0f 删除该版本", async delegate
-            {
-                await DeleteVersionAsync();
-            }, "#30FF0000"));
-            stackPanel2.Children.Add(CreateActionButton("\ud83d\udcc2 打开版本文件夹", delegate
-            {
-                OpenFolder(_version.GameDir);
-            }));
-            border.Child = stackPanel2;
-            stackPanel.Children.Add(border);
-            ContentArea.Children.Add(stackPanel);
+            _settings.IconPath = "";
+            ApplyIconPreview(null);
+            SaveVersionSettings();
         }
-    
-        private void ShowExportTab()
+
+        private void CreateShortcut_Click(object sender, RoutedEventArgs e)
         {
-            ContentArea.Children.Clear();
-            StackPanel stackPanel = new StackPanel();
-            Border border = new Border
+            try
             {
-                Background = Themed("Surface4Brush"),
-                CornerRadius = new CornerRadius(20.0),
-                Padding = new Thickness(20.0),
-                Margin = new Thickness(0.0, 0.0, 0.0, 20.0)
+                string exePath = Environment.ProcessPath
+                    ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TsuruLauncher.exe");
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string safeName = string.Join("_", _version.Id.Split(Path.GetInvalidFileNameChars()));
+                string lnkPath = Path.Combine(desktop, $"MC - {safeName}.lnk");
+
+                Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null) throw new InvalidOperationException("系统缺少 WScript.Shell 组件");
+
+                dynamic shell = Activator.CreateInstance(shellType)!;
+                dynamic shortcut = shell.CreateShortcut(lnkPath);
+                shortcut.TargetPath = exePath;
+                shortcut.Arguments = $"--launch \"{_version.Id}\"";
+                shortcut.WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppDomain.CurrentDomain.BaseDirectory;
+                shortcut.Description = $"通过 Tsuru Launcher 一键启动 {_version.Id}";
+                shortcut.IconLocation = exePath + ",0";
+                shortcut.Save();
+
+                (Application.Current?.MainWindow?.DataContext as MainViewModel)?.NotificationService
+                    .ShowSuccess("快捷方式已创建", $"桌面已生成「MC - {safeName}」，双击即可直启！");
+            }
+            catch (Exception ex)
+            {
+                iOS26Dialog.Show($"创建桌面快捷方式失败：{ex.Message}", "错误", DialogIcon.Error);
+            }
+        }
+
+        private void GeneralIsolation_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.VersionIsolation = GeneralIsolationSwitch.IsChecked == true;
+            SaveVersionSettings();
+        }
+
+        private void UpdateChannel_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi || sender is not RadioButton rb || rb.Tag is not string ch) return;
+            _settings.UpdateChannel = ch;
+            UpdateChannelHint(ch);
+            SaveVersionSettings();
+        }
+
+        private void UpdateChannelHint(string ch)
+        {
+            if (ChannelHintText == null) return;
+            ChannelHintText.Text = ch switch
+            {
+                "beta" => "将同时检查正式版与 Beta 测试版更新。",
+                "alpha" => "将检查所有渠道更新（包含实验性 Alpha 构建）。",
+                _ => "只有正式版会被显示为可用更新。"
             };
-            Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition
+        }
+
+        private void OpenDir_Click(object sender, RoutedEventArgs e) => OpenFolder(_version.GameDir);
+
+        private async void CloneInstance_Click(object sender, RoutedEventArgs e)
+        {
+            string versionsRoot = Path.Combine(_version.RootPath, "versions");
+            string srcDir = Path.Combine(versionsRoot, _version.Id);
+            if (!Directory.Exists(srcDir))
             {
-                Width = GridLength.Auto
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
+                iOS26Dialog.Show("未找到源实例目录。", "克隆失败", DialogIcon.Warning);
+                return;
+            }
+            string newId = _version.Id + "-copy";
+            int n = 2;
+            while (Directory.Exists(Path.Combine(versionsRoot, newId))) newId = $"{_version.Id}-copy{n++}";
+
+            if (iOS26Dialog.Show($"将实例「{_version.Id}」克隆为「{newId}」（包含版本核心、Mods 与配置）？",
+                "克隆实例", DialogIcon.Info, DialogButtons.YesNo) != true) return;
+
+            try
             {
-                Width = new GridLength(1.0, GridUnitType.Star)
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = new GridLength(100.0)
-            });
-            grid.Children.Add(new TextBlock
-            {
-                Text = GetString("Export_ModpackName"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = Utilities.ThemeBrush.TextPrimary,
-                Margin = new Thickness(0.0, 0.0, 10.0, 0.0)
-            });
-            TextBox nameBox = CreateTextBox(_version.Id);
-            Grid.SetColumn(nameBox, 1);
-            grid.Children.Add(nameBox);
-            TextBlock element = new TextBlock
-            {
-                Text = GetString("Export_ModpackVersion"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = Utilities.ThemeBrush.TextPrimary,
-                Margin = new Thickness(20.0, 0.0, 10.0, 0.0)
-            };
-            Grid.SetColumn(element, 2);
-            grid.Children.Add(element);
-            TextBox verBox = CreateTextBox("1.0.0");
-            Grid.SetColumn(verBox, 3);
-            grid.Children.Add(verBox);
-            border.Child = grid;
-            stackPanel.Children.Add(border);
-            stackPanel.Children.Add(CreateSectionHeader(GetString("Export_Section_Content")));
-            StackPanel stackPanel2 = new StackPanel();
-            CheckBox chkGameCore = CreateCheckbox($"{GetString("Export_GameCore")} {_version.Type} {_version.Id}", isChecked: true, isEnabled: false);
-            CheckBox chkSettings = CreateCheckbox(GetString("Export_GameSettings"), isChecked: true);
-            CheckBox chkSaves = CreateCheckbox(GetString("Export_Saves"), isChecked: false);
-            stackPanel2.Children.Add(chkGameCore);
-            stackPanel2.Children.Add(chkSettings);
-            stackPanel2.Children.Add(chkSaves);
-            Border element2 = new Border
-            {
-                Background = Themed("Surface4Brush"),
-                CornerRadius = new CornerRadius(20.0),
-                Padding = new Thickness(20.0),
-                Child = stackPanel2,
-                Margin = new Thickness(0.0, 0.0, 0.0, 20.0)
-            };
-            stackPanel.Children.Add(element2);
-            Button startBtn = new Button
-            {
-                Content = GetString("Export_Button_Start"),
-                Padding = new Thickness(30.0, 10.0, 30.0, 10.0),
-                Background = Themed("AccentBrush"),
-                Foreground = Utilities.ThemeBrush.TextPrimary,
-                FontSize = 16.0,
-                FontWeight = FontWeights.Bold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Cursor = Cursors.Hand,
-                Style = (Style)FindResource(typeof(Button))
-            };
-            ProgressBar progressBar = new ProgressBar
-            {
-                Height = 4.0,
-                Margin = new Thickness(0.0, 10.0, 0.0, 0.0),
-                Visibility = Visibility.Collapsed,
-                IsIndeterminate = true,
-                Foreground = Themed("SuccessBrush")
-            };
-            startBtn.Click += async delegate
-            {
-                SaveFileDialog saveFileDialog = new SaveFileDialog
+                string destDir = Path.Combine(versionsRoot, newId);
+                await Task.Run(() =>
                 {
-                    Filter = "Zip Archive (*.zip)|*.zip",
-                    FileName = nameBox.Text + "-" + verBox.Text + ".zip"
-                };
-                if (saveFileDialog.ShowDialog() == true)
+                    CopyDirRecursive(srcDir, destDir, new[] { "natives", "logs", "crash-reports", "saves" });
+                    string oldJson = Path.Combine(destDir, _version.Id + ".json");
+                    string newJson = Path.Combine(destDir, newId + ".json");
+                    if (File.Exists(oldJson))
+                    {
+                        var j = JObject.Parse(File.ReadAllText(oldJson));
+                        j["id"] = newId;
+                        File.WriteAllText(newJson, j.ToString(Newtonsoft.Json.Formatting.Indented));
+                        File.Delete(oldJson);
+                    }
+                    string oldJar = Path.Combine(destDir, _version.Id + ".jar");
+                    string newJar = Path.Combine(destDir, newId + ".jar");
+                    if (File.Exists(oldJar) && !File.Exists(newJar)) File.Move(oldJar, newJar);
+                });
+
+                if (Application.Current.MainWindow?.DataContext is MainViewModel vm)
                 {
-                    startBtn.IsEnabled = false;
-                    startBtn.Content = GetString("Export_Exporting");
-                    progressBar.Visibility = Visibility.Visible;
-                    try
-                    {
-                        await GameExportService.ExportGameAsync(options: new ExportOptions
-                        {
-                            ExportPath = saveFileDialog.FileName,
-                            ModpackName = nameBox.Text,
-                            ModpackVersion = verBox.Text,
-                            IncludeGameCore = (chkGameCore.IsChecked == true),
-                            IncludeGameSettings = (chkSettings.IsChecked == true),
-                            IncludeSaves = (chkSaves.IsChecked == true),
-                            IncludeMods = true,
-                            IncludeResourcePacks = true,
-                            IncludeShaderPacks = true
-                        }, game: _version, progress: null);
-                        iOS26Dialog.Show(GetString("Export_Success_Message"), GetString("Export_Success_Title"), DialogIcon.Info, DialogButtons.OK);
-                    }
-                    catch (Exception ex2)
-                    {
-                        Exception ex = ex2;
-                        iOS26Dialog.Show("导出失败: " + ex.Message, GetString("Export_Error_Title"), DialogIcon.Error, DialogButtons.OK);
-                    }
-                    finally
-                    {
-                        startBtn.IsEnabled = true;
-                        startBtn.Content = GetString("Export_Button_Start");
-                        progressBar.Visibility = Visibility.Collapsed;
-                    }
+                    await vm.LoadVersionsAsync();
+                    vm.NotificationService.ShowSuccess("克隆完成", $"已生成新实例「{newId}」");
                 }
-            };
-            StackPanel stackPanel3 = new StackPanel
+            }
+            catch (Exception ex)
             {
-                Margin = new Thickness(0.0, 20.0, 0.0, 0.0)
-            };
-            stackPanel3.Children.Add(startBtn);
-            stackPanel3.Children.Add(progressBar);
-            stackPanel.Children.Add(stackPanel3);
-            ContentArea.Children.Add(stackPanel);
+                iOS26Dialog.Show($"克隆失败：{ex.Message}", "错误", DialogIcon.Error);
+            }
         }
-    
-        // --- 内容管理（模组 / 资源包 / 光影 / 世界 / 截图 / 日志） ---
+
+        private static void CopyDirRecursive(string src, string dst, string[] skip)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (var f in Directory.GetFiles(src))
+                File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: true);
+            foreach (var d in Directory.GetDirectories(src))
+            {
+                string name = Path.GetFileName(d);
+                if (skip.Any(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase))) continue;
+                CopyDirRecursive(d, Path.Combine(dst, name), skip);
+            }
+        }
+
+        private async void ExportInstance_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Modrinth 整合包 (*.mrpack)|*.mrpack|压缩包 (*.zip)|*.zip",
+                FileName = $"{_version.Id}.mrpack",
+                Title = "导出整合包"
+            };
+            if (dlg.ShowDialog() != true) return;
+
+            var vm = Application.Current.MainWindow?.DataContext as MainViewModel;
+            vm?.NotificationService.ShowInfo("正在导出", $"正在打包「{_version.Id}」…");
+            try
+            {
+                if (dlg.FileName.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase))
+                {
+                    var svc = new Services.Ecosystem.ModpackService();
+                    await svc.ExportMrPackAsync(_version, dlg.FileName);
+                }
+                else
+                {
+                    await GameExportService.ExportGameAsync(_version, new ExportOptions
+                    {
+                        ExportPath = dlg.FileName,
+                        ModpackName = _version.Id,
+                        ModpackVersion = "1.0.0",
+                        IncludeGameCore = true,
+                        IncludeGameSettings = true,
+                        IncludeMods = true,
+                        IncludeResourcePacks = true,
+                        IncludeShaderPacks = true
+                    }, progress: null);
+                }
+                iOS26Dialog.Show($"导出完成：\n{dlg.FileName}", "导出成功", DialogIcon.Success);
+            }
+            catch (Exception ex)
+            {
+                iOS26Dialog.Show($"导出失败：{ex.Message}", "错误", DialogIcon.Error);
+            }
+        }
+
+        private async void DeleteInstance_Click(object sender, RoutedEventArgs e)
+        {
+            if (iOS26Dialog.Show($"确定要永久删除实例「{_version.Id}」吗？此操作不可恢复！",
+                "删除实例", DialogIcon.Warning, DialogButtons.YesNo) != true) return;
+
+            try
+            {
+                await Task.Run(() =>
+                {
+                    string path = Path.Combine(_version.RootPath, "versions", _version.Id);
+                    if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+                });
+                if (Application.Current.MainWindow?.DataContext is MainViewModel vm)
+                    await vm.LoadVersionsAsync();
+                if (NavigationService?.CanGoBack == true) NavigationService.GoBack();
+            }
+            catch (Exception ex)
+            {
+                iOS26Dialog.Show($"删除失败：{ex.Message}", "错误", DialogIcon.Error);
+            }
+        }
+
+        // ═════════════════════════ 2. 安装信息 Tab 交互 ═════════════════════════
+
+        private void OpenLoaderInstaller_Click(object sender, RoutedEventArgs e)
+        {
+            string mcVer = InferMinecraftVersion(_version.Id) ?? _version.Id;
+            NavigationService?.Navigate(new LoaderSelectionPage(new DownloadableVersion { Id = mcVer, Type = _version.Type }));
+        }
+
+        // ═════════════════════════ 4. 游戏窗口 Tab 交互 ═════════════════════════
+
+        private void SyncWindowFieldsState()
+        {
+            if (ChkCustomWindow == null || WindowFieldsPanel == null) return;
+            bool on = ChkCustomWindow.IsChecked == true;
+            WindowFieldsPanel.IsEnabled = on;
+            WindowFieldsPanel.Opacity = on ? 1.0 : 0.45;
+        }
+
+        private void WindowSettings_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.CustomWindowSettings = ChkCustomWindow.IsChecked == true;
+            _settings.Fullscreen = SwitchFullscreen.IsChecked == true;
+            _settings.MaximizeWindow = SwitchMaximize.IsChecked == true;
+            SyncWindowFieldsState();
+            SaveVersionSettings();
+        }
+
+        private void WindowField_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            if (int.TryParse(WindowWidthBox.Text.Trim(), out int w) && w >= 320 && w <= 7680)
+                _settings.WindowWidth = w;
+            else
+                WindowWidthBox.Text = _settings.WindowWidth.ToString();
+
+            if (int.TryParse(WindowHeightBox.Text.Trim(), out int h) && h >= 240 && h <= 4320)
+                _settings.WindowHeight = h;
+            else
+                WindowHeightBox.Text = _settings.WindowHeight.ToString();
+
+            _settings.WindowTitle = (WindowTitleBox.Text ?? "").Trim();
+            SaveVersionSettings();
+        }
+
+        // ═════════════════════════ 5. Java 及内存 Tab 交互 ═════════════════════════
+
+        private void JavaToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.UseCustomJava = ChkCustomJava.IsChecked == true;
+            JavaPathBox.IsEnabled = _settings.UseCustomJava;
+            RefreshJavaValidityBadge(JavaPathBox.Text);
+            SaveVersionSettings();
+        }
+
+        private void RefreshJavaValidityBadge(string? path)
+        {
+            if (JavaValidBadge == null || JavaValidIcon == null) return;
+            bool valid = !string.IsNullOrWhiteSpace(path) && File.Exists(path.Trim());
+            if (valid)
+            {
+                JavaValidBadge.Background = new SolidColorBrush(Color.FromArgb(34, 16, 185, 129));
+                JavaValidBadge.BorderBrush = Themed("SuccessBrush");
+                JavaValidIcon.Symbol = SymbolRegular.Checkmark24;
+                JavaValidIcon.Foreground = Themed("SuccessBrush");
+                JavaValidBadge.ToolTip = "Java 可执行文件有效";
+            }
+            else
+            {
+                JavaValidBadge.Background = new SolidColorBrush(Color.FromArgb(34, 245, 158, 11));
+                JavaValidBadge.BorderBrush = Themed("WarningBrush");
+                JavaValidIcon.Symbol = SymbolRegular.Warning24;
+                JavaValidIcon.Foreground = Themed("WarningBrush");
+                JavaValidBadge.ToolTip = "未检测到有效的 Java 路径（可点击自动匹配或安装推荐版本）";
+            }
+        }
+
+        private async void InstallRecommendedJava_Click(object sender, RoutedEventArgs e)
+        {
+            int need = Math.Max(8, _version.RequiredJavaVersion);
+            BtnInstallJava.IsEnabled = false;
+            JavaHelperStatusText.Text = $"正在自动下载并配置 Java {need}…";
+            try
+            {
+                var status = new Progress<string>(s => JavaHelperStatusText.Text = s);
+                var progress = new Progress<double>(_ => { });
+                string exe = await JavaRuntimeService.EnsureAsync(need, progress, status);
+                new JavaService().ClearCache();
+
+                ChkCustomJava.IsChecked = true;
+                JavaPathBox.Text = exe;
+                _settings.UseCustomJava = true;
+                _settings.JavaPath = exe;
+                RefreshJavaValidityBadge(exe);
+                SaveVersionSettings();
+                JavaHelperStatusText.Text = $"Java {need} 已安装就绪！";
+            }
+            catch (Exception ex)
+            {
+                JavaHelperStatusText.Text = $"安装失败：{ex.Message}";
+            }
+            finally
+            {
+                BtnInstallJava.IsEnabled = true;
+            }
+        }
+
+        private void AutoSelectJava_Click(object sender, RoutedEventArgs e)
+        {
+            var svc = new JavaService();
+            svc.ClearCache();
+            string? best = svc.AutoDetectBestJava(_version.RequiredJavaVersion) ?? svc.AutoDetectBestJava(0);
+            if (string.IsNullOrEmpty(best))
+            {
+                JavaHelperStatusText.Text = "本机未搜索到合适 Java，可点击「安装推荐版本」自动获取。";
+                return;
+            }
+            ChkCustomJava.IsChecked = true;
+            JavaPathBox.Text = best;
+            _settings.UseCustomJava = true;
+            _settings.JavaPath = best;
+            RefreshJavaValidityBadge(best);
+            SaveVersionSettings();
+            JavaHelperStatusText.Text = "已匹配本机最佳 Java 运行时。";
+        }
+
+        private void BrowseJava_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "选择 Java 可执行文件",
+                Filter = "Java (javaw.exe;java.exe)|javaw.exe;java.exe|All Files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog() != true) return;
+
+            ChkCustomJava.IsChecked = true;
+            JavaPathBox.Text = dlg.FileName;
+            _settings.UseCustomJava = true;
+            _settings.JavaPath = dlg.FileName;
+            RefreshJavaValidityBadge(dlg.FileName);
+            SaveVersionSettings();
+        }
+
+        private void MemoryToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.MemoryMode = ChkCustomMemory.IsChecked == true ? MemoryAllocation.Custom : MemoryAllocation.FollowGlobal;
+            SyncMemoryControlsState();
+            _syncingUi = true;
+            try
+            {
+                int displayMb = _settings.MemoryMode == MemoryAllocation.Custom
+                    ? Math.Clamp(_settings.MaxMemoryMB, 512, (int)RamSlider.Maximum)
+                    : Math.Clamp(Math.Max(1024, ConfigService.Instance.Settings.MaxRam), 512, (int)RamSlider.Maximum);
+                RamSlider.Value = displayMb;
+                RamNumericBox.Text = displayMb.ToString();
+            }
+            finally { _syncingUi = false; }
+            RefreshMemoryBarVisual();
+            SaveVersionSettings();
+        }
+
+        private void SyncMemoryControlsState()
+        {
+            if (ChkCustomMemory == null || RamSlider == null || RamNumericBox == null) return;
+            bool custom = ChkCustomMemory.IsChecked == true;
+            RamSlider.IsEnabled = custom;
+            RamNumericBox.IsEnabled = custom;
+        }
+
+        private void RamSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_syncingUi || RamNumericBox == null) return;
+            int mb = (int)Math.Round(RamSlider.Value);
+            _settings.MaxMemoryMB = mb;
+            _syncingUi = true;
+            RamNumericBox.Text = mb.ToString();
+            _syncingUi = false;
+            RefreshMemoryBarVisual();
+            SaveVersionSettings();
+        }
+
+        private void RamNumeric_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            if (int.TryParse(RamNumericBox.Text.Trim(), out int mb))
+            {
+                mb = Math.Clamp(mb, 512, (int)RamSlider.Maximum);
+                _settings.MaxMemoryMB = mb;
+                _syncingUi = true;
+                RamSlider.Value = mb;
+                RamNumericBox.Text = mb.ToString();
+                _syncingUi = false;
+                RefreshMemoryBarVisual();
+                SaveVersionSettings();
+            }
+            else
+            {
+                RamNumericBox.Text = _settings.MaxMemoryMB.ToString();
+            }
+        }
+
+        private void RefreshMemoryBarVisual()
+        {
+            if (RamColUsed == null || RamColGame == null || RamColFree == null) return;
+            var (totalMb, availMb, usedMb) = LaunchService.GetSystemMemorySnapshotMB();
+            long gameMb = _settings.MemoryMode == MemoryAllocation.Custom
+                ? _settings.MaxMemoryMB
+                : Math.Max(1024, ConfigService.Instance.Settings.MaxRam);
+
+            long clampedGame = Math.Min(gameMb, Math.Max(0, totalMb - usedMb));
+            long freeAfter = Math.Max(0, availMb - gameMb);
+
+            double usedStar = Math.Max(1, usedMb);
+            double gameStar = Math.Max(0.5, clampedGame);
+            double freeStar = Math.Max(0.2, Math.Max(0, totalMb - usedMb - clampedGame));
+
+            RamColUsed.Width = new GridLength(usedStar, GridUnitType.Star);
+            RamColGame.Width = new GridLength(gameStar, GridUnitType.Star);
+            RamColFree.Width = new GridLength(freeStar, GridUnitType.Star);
+
+            RamLegendUsed.Text = $"已使用内存 {usedMb / 1024.0:F1} GB / {totalMb / 1024.0:F1} GB";
+            RamLegendGame.Text = _settings.MemoryMode == MemoryAllocation.Custom
+                ? $"游戏分配 {gameMb / 1024.0:F1} GB"
+                : $"游戏分配 {gameMb / 1024.0:F1} GB（跟随全局）";
+            RamLegendFree.Text = freeAfter > 0
+                ? $"分配后剩余 {freeAfter / 1024.0:F1} GB"
+                : "警告：接近系统可用上限";
+        }
+
+        private void JvmArgsToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.UseCustomJvmArgs = ChkCustomJvmArgs.IsChecked == true;
+            JvmArgsInput.IsEnabled = _settings.UseCustomJvmArgs;
+            SaveVersionSettings();
+        }
+
+        private void EnvToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.UseCustomEnvVars = ChkCustomEnv.IsChecked == true;
+            EnvVarsInput.IsEnabled = _settings.UseCustomEnvVars;
+            SaveVersionSettings();
+        }
+
+        private void CycleJvmPreset_Click(object sender, RoutedEventArgs e)
+        {
+            var preset = JvmPresets[_jvmPresetCursor % JvmPresets.Length];
+            _jvmPresetCursor++;
+            ChkCustomJvmArgs.IsChecked = true;
+            JvmArgsInput.IsEnabled = true;
+            JvmArgsInput.Text = preset.Args;
+            _settings.UseCustomJvmArgs = true;
+            _settings.Description = preset.Args;
+            SaveVersionSettings();
+            JavaHelperStatusText.Text = $"已套用预设：{preset.Name}";
+        }
+
+        private void JavaField_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.JavaPath = (JavaPathBox.Text ?? "").Trim();
+            _settings.Description = (JvmArgsInput.Text ?? "").Trim();
+            _settings.CustomEnvVars = (EnvVarsInput.Text ?? "").Trim();
+            RefreshJavaValidityBadge(_settings.JavaPath);
+            SaveVersionSettings();
+        }
+
+        // ═════════════════════════ 6. 启动准备 Tab 交互 ═════════════════════════
+
+        private void SyncHooksFieldsState()
+        {
+            if (ChkCustomHooks == null || HooksFieldsPanel == null || HookTimeoutBox == null || ChkCustomTimeout == null) return;
+            bool on = ChkCustomHooks.IsChecked == true;
+            HooksFieldsPanel.IsEnabled = on;
+            HooksFieldsPanel.Opacity = on ? 1.0 : 0.45;
+            HookTimeoutBox.IsEnabled = on && ChkCustomTimeout.IsChecked == true;
+        }
+
+        private void HooksToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.UseCustomHooks = ChkCustomHooks.IsChecked == true;
+            _settings.UseCustomTimeout = ChkCustomTimeout.IsChecked == true;
+            SyncHooksFieldsState();
+            SaveVersionSettings();
+        }
+
+        private void HooksField_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            if (int.TryParse(HookTimeoutBox.Text.Trim(), out int sec))
+                _settings.LaunchTimeoutSeconds = Math.Clamp(sec, 30, 600);
+            HookTimeoutBox.Text = _settings.LaunchTimeoutSeconds.ToString();
+            _settings.PreLaunchCommand = (PreLaunchCmdBox.Text ?? "").Trim();
+            _settings.GameArgs = (ExtraGameArgsBox.Text ?? "").Trim();
+            SaveVersionSettings();
+        }
+
+        private void AdvancedSwitch_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingUi) return;
+            _settings.IgnoreJavaCompatibility = SwitchIgnoreJava.IsChecked == true;
+            _settings.DisableFileVerify = SwitchDisableVerify.IsChecked == true;
+            _settings.DisableModUpdate = SwitchDisableModUpdate.IsChecked == true;
+            SaveVersionSettings();
+        }
+
+        // ═════════════════════════ 3. 内容与 Mod 管理（美西螈极简行样式） ═════════════════════════
+
         private string _contentCategory = "mods";
+        private Grid? _contentPillRow;
+        private readonly List<RadioButton> _contentPillButtons = new();
 
         private static readonly (string Key, string Label, string Dir, string Hint)[] ContentCategories =
         {
-            ("mods", "模组", "mods", "安装、启停与清理 Mod（Fabric / Forge / NeoForge 等加载器均可）"),
-            ("resourcepacks", "资源包", "resourcepacks", "材质、声音与字体，游戏内「选项 → 资源包」中启用"),
-            ("shaderpacks", "光影", "shaderpacks", "需要 Iris / OptiFine 等光影加载器才会生效"),
-            ("worlds", "世界", "saves", "存档文件夹，删除前请先备份重要进度"),
-            ("screenshots", "截图", "screenshots", "游戏内按 F2 截图，点击可在默认程序中打开"),
-            ("logs", "日志", "logs", "崩溃与运行日志，排查问题时先看 latest.log")
+            ("mods", "模组", "mods", "管理本实例的 Mod（支持一键批量更新）"),
+            ("resourcepacks", "资源包", "resourcepacks", "材质、声音与字体"),
+            ("shaderpacks", "光影", "shaderpacks", "需要 Iris / OptiFine 生效"),
+            ("worlds", "世界", "saves", "本地单人存档"),
+            ("screenshots", "截图", "screenshots", "游戏内 F2 截图"),
+            ("logs", "日志", "logs", "运行与崩溃日志")
         };
 
-        private void ShowModsTab()
-        {
-            ShowContentTab("mods");
-        }
-    
         private string GetContentPath(string key)
         {
-            string path = (string.IsNullOrEmpty(_version.GameDir) ? _version.RootPath : _version.GameDir);
-            string? text = null;
-            (string, string, string, string)[] contentCategories = ContentCategories;
-            for (int i = 0; i < contentCategories.Length; i++)
-            {
-                (string, string, string, string) tuple = contentCategories[i];
-                if (tuple.Item1 == key)
-                {
-                    text = tuple.Item3;
-                }
-            }
-            return Path.Combine(path, string.IsNullOrEmpty(text) ? key : text);
+            string baseDir = string.IsNullOrEmpty(_version.GameDir) ? _version.RootPath : _version.GameDir;
+            var match = ContentCategories.FirstOrDefault(c => c.Key == key);
+            return Path.Combine(baseDir, string.IsNullOrEmpty(match.Dir) ? key : match.Dir);
         }
-    
-        private static Brush Themed(string key)
-        {
-            return Themed(key, Color.FromRgb(136, 140, 148));
-        }
-    
-        private static Brush Themed(string key, Color fallback)
-        {
-            Brush? brush = ((Application.Current == null) ? null : (Application.Current.TryFindResource(key) as Brush));
-            return brush ?? new SolidColorBrush(fallback);
-        }
-    
-        private static SolidColorBrush Argb(byte a, byte r, byte g, byte b)
-        {
-            return new SolidColorBrush(Color.FromArgb(a, r, g, b));
-        }
-    
-        private static bool IsContentFile(string file)
-        {
-            string fileName = Path.GetFileName(file);
-            if (fileName.StartsWith(".", StringComparison.Ordinal))
-            {
-                return false;
-            }
-            return !fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase) && !fileName.EndsWith(".download", StringComparison.OrdinalIgnoreCase);
-        }
-    
+
         private int CountContent(string key)
         {
             try
             {
-                string contentPath = GetContentPath(key);
-                if (!Directory.Exists(contentPath))
-                {
-                    return 0;
-                }
-                if (key == "worlds")
-                {
-                    return Directory.GetDirectories(contentPath).Length;
-                }
-                int num = 0;
-                string[] files = Directory.GetFiles(contentPath);
-                foreach (string file in files)
-                {
-                    if (IsContentFile(file) && MatchesCategory(file, key))
-                    {
-                        num++;
-                    }
-                }
-                return num;
+                string dir = GetContentPath(key);
+                if (!Directory.Exists(dir)) return 0;
+                if (key == "worlds") return Directory.GetDirectories(dir).Length;
+                return Directory.GetFiles(dir).Count(f => IsContentFile(f) && MatchesCategory(f, key));
             }
-            catch
-            {
-                return 0;
-            }
+            catch { return 0; }
         }
-    
+
+        private static bool IsContentFile(string file)
+        {
+            string name = Path.GetFileName(file);
+            return !name.StartsWith(".", StringComparison.Ordinal) &&
+                   !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) &&
+                   !name.EndsWith(".part", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool MatchesCategory(string file, string key)
         {
-            string text = Path.GetFileName(file).ToLowerInvariant();
-            string text2 = (text.EndsWith(".disabled") ? text.Substring(0, text.Length - 9) : text);
+            string name = Path.GetFileName(file).ToLowerInvariant();
+            if (name.EndsWith(".disabled")) name = name[..^9];
             return key switch
             {
-                "mods" => text2.EndsWith(".jar") || text2.EndsWith(".zip"), 
-                "resourcepacks" => text2.EndsWith(".zip") || text2.EndsWith(".jar"), 
-                "shaderpacks" => text2.EndsWith(".zip"), 
-                "screenshots" => text2.EndsWith(".png") || text2.EndsWith(".jpg") || text2.EndsWith(".jpeg"), 
-                "logs" => text2.EndsWith(".log") || text2.EndsWith(".txt") || text2.EndsWith(".log.gz"), 
-                _ => true, 
+                "mods" => name.EndsWith(".jar") || name.EndsWith(".zip"),
+                "resourcepacks" => name.EndsWith(".zip") || name.EndsWith(".jar"),
+                "shaderpacks" => name.EndsWith(".zip"),
+                "screenshots" => name.EndsWith(".png") || name.EndsWith(".jpg") || name.EndsWith(".jpeg"),
+                "logs" => name.EndsWith(".log") || name.EndsWith(".txt") || name.EndsWith(".log.gz"),
+                _ => true
             };
         }
-    
-        // --- 内容分类胶囊行：**常驻复用**，不随内容重建 -------------------------------------
-        //
-        // 为什么不能每次重建：滑动指示块（seg:SegmentedIndicator）在「首次布局」时是直接落位、
-        // 不播动画的（日志里是 skipped reason=load）。以前这一行是每次 ShowContentTab 都新建，
-        // 于是每次都走首次布局 —— 切换分类时指示块只会瞬移，观感就是「动画很丑、一点都不灵动」。
-        // 现在整行只建一次并缓存，切换时只更新计数与选中态，指示块就能正常滑过去。
-        //
-        // 顺带修掉的两个问题（都在旧实现里）：
-        //   * 旧的是普通 Button，**没有 CornerRadius** —— 在一堆圆角里杵着一个直角方块，
-        //     就是用户说的「既有圆角又有直角」；现在用 SegTab（圆角 10 + 1px GlassBorderBrush）。
-        //   * 旧代码硬编码了 Brushes.Transparent 与 Argb(40,128,128,128)，违反设计红线
-        //     （颜色一律 DynamicResource）；SegTab 全部走 DynamicResource。
-        private Grid? _contentPillRow;
-        private readonly List<RadioButton> _contentPillButtons = new List<RadioButton>();
 
         private Grid BuildContentPillRow(string activeKey)
         {
             if (_contentPillRow == null)
             {
-                Border indicator = new Border { CornerRadius = new CornerRadius(10), Opacity = 0.0 };
-                indicator.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+                var indicator = new Border { CornerRadius = new CornerRadius(10), Opacity = 0.0 };
+                indicator.SetResourceReference(Border.BackgroundProperty, "LiquidAccentBrush");
 
-                Canvas canvas = new Canvas { IsHitTestVisible = false };
+                var canvas = new Canvas { IsHitTestVisible = false };
                 canvas.Children.Add(indicator);
 
-                StackPanel row = new StackPanel { Orientation = Orientation.Horizontal };
-                Style pillStyle = (Style)FindResource("SegTab");
-                foreach ((string Key, string Label, string Dir, string Hint) item in ContentCategories)
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                var pillStyle = (Style)FindResource("SegTab");
+                foreach (var item in ContentCategories)
                 {
-                    string key = item.Key;
-                    RadioButton pill = new RadioButton
+                    string k = item.Key;
+                    var pill = new RadioButton
                     {
                         Style = pillStyle,
                         GroupName = "VersionContentCategory",
-                        Tag = key,
+                        Tag = k,
                         ToolTip = item.Hint
                     };
-                    pill.Click += delegate { ShowContentTab(key); };
+                    pill.Click += (_, __) => ShowContentTab(k);
                     _contentPillButtons.Add(pill);
                     row.Children.Add(pill);
                 }
 
-                _contentPillRow = new Grid { Margin = new Thickness(0.0, 0.0, 0.0, 16.0) };
-                TsuruLauncher.Controls.SegmentedIndicator.SetHost(_contentPillRow, true);
-                TsuruLauncher.Controls.SegmentedIndicator.SetAxis(_contentPillRow, TsuruLauncher.Controls.SegmentAxis.Both);
-                TsuruLauncher.Controls.SegmentedIndicator.SetIndicator(_contentPillRow, indicator);
+                _contentPillRow = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+                SegmentedIndicator.SetHost(_contentPillRow, true);
+                SegmentedIndicator.SetAxis(_contentPillRow, SegmentAxis.Both);
+                SegmentedIndicator.SetIndicator(_contentPillRow, indicator);
                 _contentPillRow.Children.Add(canvas);
                 _contentPillRow.Children.Add(row);
             }
             else if (_contentPillRow.Parent is Panel oldParent)
             {
-                // 上一次的内容区被 Clear 了，但这一行还挂在旧的父容器里 —— 先摘出来再复用。
                 oldParent.Children.Remove(_contentPillRow);
             }
 
-            // 计数 + 选中态：选中项一变，指示块就会从旧位置滑过去。
             for (int i = 0; i < _contentPillButtons.Count && i < ContentCategories.Length; i++)
             {
-                (string Key, string Label, string Dir, string Hint) item = ContentCategories[i];
-                RadioButton pill = _contentPillButtons[i];
-                pill.Content = item.Label + " · " + CountContent(item.Key);
-                pill.IsChecked = string.Equals(item.Key, activeKey, StringComparison.Ordinal);
+                var item = ContentCategories[i];
+                _contentPillButtons[i].Content = $"{item.Label} · {CountContent(item.Key)}";
+                _contentPillButtons[i].IsChecked = string.Equals(item.Key, activeKey, StringComparison.Ordinal);
             }
-
             return _contentPillRow;
         }
 
         private void ShowContentTab(string category)
         {
-            string category2 = category;
-            _contentCategory = category2;
-            ContentArea.Children.Clear();
-            StackPanel stackPanel = new StackPanel
+            _contentCategory = category;
+            DynamicContentHost.Children.Clear();
+            DynamicContentHost.Children.Add(BuildContentPillRow(category));
+
+            string path = GetContentPath(category);
+            var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var pillStyle = (Style)FindResource("SoftActionPill");
+
+            if (category == "mods")
             {
-                Margin = new Thickness(0.0, 0.0, 0.0, 24.0)
-            };
-            string path = GetContentPath(category2);
-            string text = category2;
-            string toolTip = string.Empty;
-            (string, string, string, string)[] contentCategories = ContentCategories;
-            for (int i = 0; i < contentCategories.Length; i++)
-            {
-                (string, string, string, string) tuple = contentCategories[i];
-                if (tuple.Item1 == category2)
-                {
-                    text = tuple.Item2;
-                    toolTip = tuple.Item4;
-                }
+                var updBtn = MakeToolbarPill("检查 Mod 更新", SymbolRegular.ArrowSync24, pillStyle, async () => await CheckAndUpdateModsAsync(path));
+                toolbar.Children.Add(updBtn);
             }
-            stackPanel.Children.Add(BuildContentPillRow(category2));
-            Grid grid = new Grid
+            if (category == "mods" || category == "resourcepacks" || category == "shaderpacks")
             {
-                Margin = new Thickness(0.0, 0.0, 0.0, 12.0)
-            };
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = new GridLength(1.0, GridUnitType.Star)
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            StackPanel stackPanel3 = new StackPanel();
-            stackPanel3.Children.Add(new TextBlock
-            {
-                Text = text + "管理",
-                FontSize = 20.0,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Themed("TextPrimaryBrush")
-            });
-            stackPanel3.Children.Add(new TextBlock
-            {
-                Text = path,
-                FontSize = 11.0,
-                Foreground = Themed("TextTertiaryBrush"),
-                Margin = new Thickness(0.0, 3.0, 0.0, 0.0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = toolTip
-            });
-            grid.Children.Add(stackPanel3);
-            StackPanel stackPanel4 = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Bottom
-            };
-            Grid.SetColumn(stackPanel4, 1);
-            if (category2 == "mods" || category2 == "resourcepacks" || category2 == "shaderpacks")
-            {
-                stackPanel4.Children.Add(CreateActionButton("⬇\ufe0f 获取资源", delegate
+                toolbar.Children.Add(MakeToolbarPill("获取资源", SymbolRegular.ArrowDownload24, pillStyle, () =>
                 {
-                    if (Application.Current.MainWindow is MainWindow mainWindow)
-                    {
-                        mainWindow.NavigateTo("download");
-                    }
+                    if (Application.Current.MainWindow is MainWindow mw) mw.NavigateTo("resources");
                 }));
             }
-            if (category2 == "logs")
+            if (category == "logs")
             {
-                string latest = Path.Combine(path, "latest.log");
-                stackPanel4.Children.Add(CreateActionButton("\ud83d\udcc4 打开 latest.log", delegate
+                toolbar.Children.Add(MakeToolbarPill("上传 latest.log 至 mclo.gs", SymbolRegular.CloudArrowUp24, pillStyle, async () =>
                 {
-                    if (File.Exists(latest))
-                    {
-                        OpenPath(latest);
-                    }
-                    else
-                    {
-                        iOS26Dialog.Show("还没有 latest.log，先启动一次游戏吧。", "提示", DialogIcon.Info, DialogButtons.OK);
-                    }
+                    string latest = Path.Combine(path, "latest.log");
+                    if (!File.Exists(latest)) { iOS26Dialog.Show("还没有 latest.log。", "提示", DialogIcon.Info); return; }
+                    var (ok, res) = await MainViewModel.UploadLogToMcloGsAsync(latest);
+                    if (ok) { try { Clipboard.SetText(res); } catch { } iOS26Dialog.Show($"已复制链接：\n{res}", "上传成功", DialogIcon.Success); }
+                    else iOS26Dialog.Show($"上传失败：{res}", "错误", DialogIcon.Error);
                 }));
             }
-            stackPanel4.Children.Add(CreateActionButton("\ud83d\udd04 刷新", delegate
-            {
-                ShowContentTab(_contentCategory);
-            }));
-            stackPanel4.Children.Add(CreateActionButton("\ud83d\udcc2 打开文件夹", delegate
-            {
-                OpenFolder(path);
-            }));
-            grid.Children.Add(stackPanel4);
-            stackPanel.Children.Add(grid);
-            bool flag2 = !string.Equals(_version.GameDir, _version.RootPath, StringComparison.OrdinalIgnoreCase);
-            stackPanel.Children.Add(CreateNotice(flag2 ? "\ud83d\udccc 版本隔离已开启：这里的文件只属于当前版本，改动不影响其它版本。" : "\ud83c\udf10 版本隔离已关闭：这里的文件被所有版本共享，需要按版本分开管理请在「设置」中开启版本隔离。", flag2 ? Themed("InfoBrush") : Themed("WarningBrush")));
-            if (category2 == "mods" && !InspectForModLoader())
-            {
-                stackPanel.Children.Add(CreateNotice("⚠ 当前版本看起来没有安装 Forge / Fabric / NeoForge 等 Mod 加载器，放到这里的 Mod 不会被加载。请在下载页面安装带加载器的版本，或切换到一个加载器版本。", Themed("WarningBrush")));
-            }
+            toolbar.Children.Add(MakeToolbarPill("刷新", SymbolRegular.ArrowClockwise24, pillStyle, () => ShowContentTab(_contentCategory)));
+            toolbar.Children.Add(MakeToolbarPill("打开文件夹", SymbolRegular.FolderOpen24, pillStyle, () => OpenFolder(path)));
+            DynamicContentHost.Children.Add(toolbar);
+
             if (!Directory.Exists(path))
             {
-                stackPanel.Children.Add(CreateEmptyState("还没有这个文件夹，点击「打开文件夹」创建后再放入文件。", path, createFolder: true));
-                ContentArea.Children.Add(stackPanel);
+                DynamicContentHost.Children.Add(BuildEmptyNotice("此目录尚未创建，点击「打开文件夹」即可自动创建。"));
                 return;
             }
-            if (category2 == "worlds")
+
+            if (category == "worlds")
             {
-                string[] directories = Directory.GetDirectories(path);
-                Array.Sort(directories, (IComparer<string>?)StringComparer.OrdinalIgnoreCase);
-                if (directories.Length == 0)
-                {
-                    stackPanel.Children.Add(CreateEmptyState("还没有存档，进入游戏创建世界后会出现在这里。", path, createFolder: false));
-                }
-                string[] array = directories;
-                foreach (string dir in array)
-                {
-                    stackPanel.Children.Add(CreateFolderRow(dir));
-                }
+                var dirs = Directory.GetDirectories(path).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToArray();
+                if (dirs.Length == 0) { DynamicContentHost.Children.Add(BuildEmptyNotice("还没有本地存档。")); return; }
+                foreach (var d in dirs) DynamicContentHost.Children.Add(BuildSimpleRow(Path.GetFileName(d), d, isFolder: true, toggleable: false));
+                return;
             }
-            else
+
+            var files = Directory.GetFiles(path).Where(f => IsContentFile(f) && MatchesCategory(f, category)).ToList();
+            if (category == "mods") files.Sort(StringComparer.OrdinalIgnoreCase);
+            else files = files.OrderByDescending(File.GetLastWriteTime).ToList();
+
+            if (files.Count == 0)
             {
-                string[] array2 = (from f in Directory.GetFiles(path)
-                    where IsContentFile(f) && MatchesCategory(f, category2)
-                    select f).ToArray();
-                if (category2 == "mods")
-                {
-                    Array.Sort(array2, (IComparer<string>?)StringComparer.OrdinalIgnoreCase);
-                }
-                else
-                {
-                    Array.Sort(array2, (string x, string y) => File.GetLastWriteTime(y).CompareTo(File.GetLastWriteTime(x)));
-                }
-                if (array2.Length == 0)
-                {
-                    stackPanel.Children.Add(CreateEmptyState((category2 == "logs") ? "还没有日志文件，启动一次游戏后就会有 latest.log。" : "这里是空的，点击「获取资源」从资源站下载，或点「打开文件夹」手动放入。", path, createFolder: false));
-                }
-                string[] array3 = array2;
-                foreach (string text2 in array3)
-                {
-                    if (category2 == "mods" && Path.GetFileName(text2).ToLowerInvariant().EndsWith(".jar"))
-                    {
-                        stackPanel.Children.Add(CreateModItem(text2));
-                    }
-                    else if (category2 == "mods" && Path.GetFileName(text2).ToLowerInvariant().EndsWith(".jar.disabled"))
-                    {
-                        stackPanel.Children.Add(CreateModItem(text2));
-                    }
-                    else if (category2 == "screenshots")
-                    {
-                        stackPanel.Children.Add(CreateScreenshotRow(text2));
-                    }
-                    else
-                    {
-                        stackPanel.Children.Add(CreateContentRow(text2, category2));
-                    }
-                }
+                DynamicContentHost.Children.Add(BuildEmptyNotice(category == "logs" ? "还没有日志文件。" : "这里还是空的，点击「获取资源」去资源站挑选，或直接把文件拖进启动器窗口即可安装。"));
+                return;
             }
-            ContentArea.Children.Add(stackPanel);
-        }
-    
-        private Border CreateNotice(string text, Brush tone)
-        {
-            byte a = 28;
-            Color color = ((tone is SolidColorBrush solidColorBrush) ? solidColorBrush.Color : Color.FromRgb(56, 189, 248));
-            return new Border
+
+            foreach (var f in files)
             {
-                Background = new SolidColorBrush(Color.FromArgb(a, color.R, color.G, color.B)),
-                CornerRadius = new CornerRadius(12.0),
-                Padding = new Thickness(14.0, 10.0, 14.0, 10.0),
-                Margin = new Thickness(0.0, 0.0, 0.0, 10.0),
-                Child = new TextBlock
+                bool toggleable = category is "mods" or "resourcepacks" or "shaderpacks";
+                string title = Path.GetFileName(f);
+                if (category == "mods")
                 {
-                    Text = text,
-                    FontSize = 12.0,
-                    Foreground = Themed("TextSecondaryBrush"),
-                    TextWrapping = TextWrapping.Wrap
+                    bool disabled = f.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+                    string realJar = disabled ? f[..^9] : f;
+                    try { title = ModJarInspector.Inspect(realJar, disabled).DisplayNameOrFile; } catch { }
                 }
-            };
+                DynamicContentHost.Children.Add(BuildSimpleRow(title, f, isFolder: false, toggleable: toggleable));
+            }
         }
-    
-        private UIElement CreateEmptyState(string text, string path, bool createFolder)
+
+        private static Button MakeToolbarPill(string text, SymbolRegular icon, Style pillStyle, Action onClick)
         {
-            string path2 = path;
-            StackPanel stackPanel = new StackPanel
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(new SymbolIcon { Symbol = icon, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(new TextBlock { Text = text, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            var btn = new Button { Content = sp, Style = pillStyle, Margin = new Thickness(0, 0, 8, 8) };
+            btn.Click += (_, __) => onClick();
+            return btn;
+        }
+
+        private Border BuildEmptyNotice(string text) => new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(20, 28, 20, 28),
+            Background = Themed("Surface3Brush"),
+            BorderBrush = Themed("GlassBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
             {
-                Margin = new Thickness(0.0, 30.0, 0.0, 20.0),
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = "\ud83d\uddc2",
-                FontSize = 34.0,
+                Text = text,
+                FontSize = 12.5,
+                Foreground = Themed("TextTertiaryBrush"),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Opacity = 0.5
-            });
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = text,
-                FontSize = 13.0,
-                Foreground = Themed("TextTertiaryBrush"),
-                TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0.0, 10.0, 0.0, 14.0),
-                MaxWidth = 460.0
-            });
-            StackPanel stackPanel2 = new StackPanel
+                TextWrapping = TextWrapping.Wrap
+            }
+        };
+
+        private Border BuildSimpleRow(string title, string fullPath, bool isFolder, bool toggleable)
+        {
+            bool disabled = !isFolder && fullPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+            var row = new Border
             {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(14, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 6),
+                Background = Themed("Surface3Brush"),
+                BorderBrush = Themed("GlassBorderBrush"),
+                BorderThickness = new Thickness(1)
             };
-            stackPanel2.Children.Add(CreateActionButton("\ud83d\udcc2 打开文件夹", delegate
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            textStack.Children.Add(new TextBlock
             {
-                OpenFolder(path2);
-            }));
-            if (createFolder)
-            {
-                stackPanel2.Children.Add(CreateActionButton("➕ 创建文件夹", delegate
-                {
-                    OpenFolder(path2);
-                    ShowContentTab(_contentCategory);
-                }));
-            }
-            stackPanel.Children.Add(stackPanel2);
-            return stackPanel;
-        }
-    
-        private string FileMeta(string file)
-        {
-            try
-            {
-                FileInfo fileInfo = new FileInfo(file);
-                return FormatFileSize(fileInfo.Length) + " · " + fileInfo.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
-            }
-            catch
-            {
-                return "无法读取文件信息";
-            }
-        }
-    
-        private string FolderMeta(string dir)
-        {
-            try
-            {
-                DirectoryInfo directoryInfo = new DirectoryInfo(dir);
-                return Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Length + " 个文件 · " + directoryInfo.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
-            }
-            catch
-            {
-                return "无法读取文件夹信息";
-            }
-        }
-    
-        private Button IconButton(string glyph, string tip, Brush background, RoutedEventHandler handler)
-        {
-            Button button = new Button
-            {
-                Content = glyph,
-                Width = 34.0,
-                Height = 34.0,
-                Margin = new Thickness(6.0, 0.0, 0.0, 0.0),
-                Background = background,
+                Text = title,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = Themed("TextPrimaryBrush"),
-                BorderThickness = new Thickness(0.0),
-                FontSize = 14.0,
+                Opacity = disabled ? 0.5 : 1.0,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            string meta = isFolder ? "存档目录" : FormatFileMeta(fullPath, disabled);
+            textStack.Children.Add(new TextBlock
+            {
+                Text = meta,
+                FontSize = 11,
+                Foreground = Themed("TextTertiaryBrush"),
+                Margin = new Thickness(0, 2, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            grid.Children.Add(textStack);
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (toggleable)
+            {
+                var sw = new ToggleSwitch { IsChecked = !disabled, Margin = new Thickness(0, 0, 8, 0) };
+                sw.Checked += (_, __) => ToggleContentFile(fullPath, enable: true);
+                sw.Unchecked += (_, __) => ToggleContentFile(fullPath, enable: false);
+                actions.Children.Add(sw);
+            }
+
+            var delBtn = new Button
+            {
+                Width = 30,
+                Height = 30,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
                 Cursor = Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = tip
+                FocusVisualStyle = null,
+                ToolTip = "删除",
+                Content = new SymbolIcon { Symbol = SymbolRegular.Delete24, FontSize = 14, Foreground = Themed("DangerBrush") }
             };
-            button.Click += handler;
-            return button;
+            delBtn.Click += (_, __) => DeleteContentItem(fullPath, isFolder);
+            actions.Children.Add(delBtn);
+
+            Grid.SetColumn(actions, 1);
+            grid.Children.Add(actions);
+            row.Child = grid;
+            return row;
         }
-    
-        private UIElement CreateContentRow(string file, string category)
-        {
-            string file2 = file;
-            string fileName = Path.GetFileName(file2);
-            bool flag = fileName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
-            bool flag2 = category == "resourcepacks" || category == "shaderpacks";
-            string text = ((category == "logs") ? "\ud83d\udcc4" : ((category == "resourcepacks") ? "\ud83c\udfa8" : "✨"));
-            Border border = new Border
-            {
-                Background = Themed("Surface3Brush"),
-                CornerRadius = new CornerRadius(14.0),
-                Padding = new Thickness(14.0, 10.0, 10.0, 10.0),
-                Margin = new Thickness(0.0, 0.0, 0.0, 6.0)
-            };
-            Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = new GridLength(1.0, GridUnitType.Star)
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            grid.Children.Add(new TextBlock
-            {
-                Text = text,
-                FontSize = 20.0,
-                Margin = new Thickness(0.0, 0.0, 12.0, 0.0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Opacity = (flag ? 0.4 : 1.0)
-            });
-            StackPanel stackPanel = new StackPanel
-            {
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = fileName,
-                FontSize = 14.0,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Themed("TextPrimaryBrush"),
-                Opacity = (flag ? 0.55 : 1.0),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = (flag ? "⏸ 已禁用 · " : "") + FileMeta(file2),
-                FontSize = 11.0,
-                Foreground = Themed("TextTertiaryBrush"),
-                Margin = new Thickness(0.0, 2.0, 0.0, 0.0),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            Grid.SetColumn(stackPanel, 1);
-            grid.Children.Add(stackPanel);
-            StackPanel stackPanel2 = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            if (flag2)
-            {
-                CheckBox checkBox = new CheckBox
-                {
-                    IsChecked = !flag,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0.0, 0.0, 10.0, 0.0),
-                    ToolTip = "启用 / 禁用（只改名，不删除文件）"
-                };
-                string capturedToggle = file2;
-                checkBox.Checked += delegate
-                {
-                    ToggleContent(capturedToggle, enable: true);
-                };
-                checkBox.Unchecked += delegate
-                {
-                    ToggleContent(capturedToggle, enable: false);
-                };
-                stackPanel2.Children.Add(checkBox);
-            }
-            stackPanel2.Children.Add(IconButton("\ud83d\udcc2", "打开", Themed("Surface4Brush"), delegate
-            {
-                OpenPath(file2);
-            }));
-            stackPanel2.Children.Add(IconButton("\ud83d\uddd1", "删除", Argb(30, 248, 113, 113), delegate
-            {
-                DeleteContentEntry(file2, isDirectory: false, "文件");
-            }));
-            Grid.SetColumn(stackPanel2, 2);
-            grid.Children.Add(stackPanel2);
-            border.Child = grid;
-            return border;
-        }
-    
-        private UIElement CreateFolderRow(string dir)
-        {
-            string dir2 = dir;
-            string fileName = Path.GetFileName(dir2.TrimEnd(Path.DirectorySeparatorChar));
-            Border border = new Border
-            {
-                Background = Themed("Surface3Brush"),
-                CornerRadius = new CornerRadius(14.0),
-                Padding = new Thickness(14.0, 10.0, 10.0, 10.0),
-                Margin = new Thickness(0.0, 0.0, 0.0, 6.0)
-            };
-            Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = new GridLength(1.0, GridUnitType.Star)
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            grid.Children.Add(new TextBlock
-            {
-                Text = "\ud83c\udf0d",
-                FontSize = 20.0,
-                Margin = new Thickness(0.0, 0.0, 12.0, 0.0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            StackPanel stackPanel = new StackPanel
-            {
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = fileName,
-                FontSize = 14.0,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Themed("TextPrimaryBrush"),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = FolderMeta(dir2),
-                FontSize = 11.0,
-                Foreground = Themed("TextTertiaryBrush"),
-                Margin = new Thickness(0.0, 2.0, 0.0, 0.0)
-            });
-            Grid.SetColumn(stackPanel, 1);
-            grid.Children.Add(stackPanel);
-            StackPanel stackPanel2 = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            stackPanel2.Children.Add(IconButton("\ud83d\udcc2", "在资源管理器中打开", Themed("Surface4Brush"), delegate
-            {
-                OpenFolder(dir2);
-            }));
-            stackPanel2.Children.Add(IconButton("\ud83d\uddd1", "删除存档（不可恢复）", Argb(30, 248, 113, 113), delegate
-            {
-                DeleteContentEntry(dir2, isDirectory: true, "存档");
-            }));
-            Grid.SetColumn(stackPanel2, 2);
-            grid.Children.Add(stackPanel2);
-            border.Child = grid;
-            return border;
-        }
-    
-        private UIElement CreateScreenshotRow(string file)
-        {
-            string file2 = file;
-            string fileName = Path.GetFileName(file2);
-            Border border = new Border
-            {
-                Background = Themed("Surface3Brush"),
-                CornerRadius = new CornerRadius(14.0),
-                Padding = new Thickness(10.0),
-                Margin = new Thickness(0.0, 0.0, 0.0, 6.0),
-                Cursor = Cursors.Hand,
-                ToolTip = "点击用默认程序打开"
-            };
-            border.MouseLeftButtonUp += delegate
-            {
-                OpenPath(file2);
-            };
-            Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = new GridLength(1.0, GridUnitType.Star)
-            });
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            Border border2 = new Border
-            {
-                Width = 96.0,
-                Height = 54.0,
-                CornerRadius = new CornerRadius(10.0),
-                Background = Themed("Surface4Brush"),
-                Margin = new Thickness(0.0, 0.0, 12.0, 0.0),
-                ClipToBounds = true
-            };
-            try
-            {
-                BitmapImage bitmapImage = new BitmapImage();
-                bitmapImage.BeginInit();
-                bitmapImage.UriSource = new Uri(file2);
-                bitmapImage.DecodePixelWidth = 192;
-                bitmapImage.CacheOption = BitmapCacheOption.OnLoad;
-                bitmapImage.EndInit();
-                border2.Child = new Image
-                {
-                    Source = bitmapImage,
-                    Stretch = Stretch.UniformToFill
-                };
-            }
-            catch
-            {
-                border2.Child = new TextBlock
-                {
-                    Text = "\ud83d\uddbc",
-                    FontSize = 20.0,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-            }
-            grid.Children.Add(border2);
-            StackPanel stackPanel = new StackPanel
-            {
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = fileName,
-                FontSize = 13.0,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Themed("TextPrimaryBrush"),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            stackPanel.Children.Add(new TextBlock
-            {
-                Text = FileMeta(file2),
-                FontSize = 11.0,
-                Foreground = Themed("TextTertiaryBrush"),
-                Margin = new Thickness(0.0, 2.0, 0.0, 0.0)
-            });
-            Grid.SetColumn(stackPanel, 1);
-            grid.Children.Add(stackPanel);
-            StackPanel stackPanel2 = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            stackPanel2.Children.Add(IconButton("\ud83d\uddd1", "删除截图", Argb(30, 248, 113, 113), delegate
-            {
-                DeleteContentEntry(file2, isDirectory: false, "截图");
-            }));
-            Grid.SetColumn(stackPanel2, 2);
-            grid.Children.Add(stackPanel2);
-            border.Child = grid;
-            return border;
-        }
-    
-        private void OpenPath(string path)
+
+        private void ToggleContentFile(string path, bool enable)
         {
             try
             {
-                if (!File.Exists(path))
+                string target = enable
+                    ? (path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? path[..^9] : path)
+                    : (path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? path : path + ".disabled");
+                if (target != path && File.Exists(path)) File.Move(path, target);
+            }
+            catch (Exception ex) { iOS26Dialog.Show($"操作失败：{ex.Message}", "错误", DialogIcon.Error); }
+            ShowContentTab(_contentCategory);
+        }
+
+        private void DeleteContentItem(string path, bool isFolder)
+        {
+            string name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
+            if (iOS26Dialog.Show($"确定要删除「{name}」吗？此操作不可恢复！", "删除确认", DialogIcon.Warning, DialogButtons.YesNo) != true) return;
+            try
+            {
+                if (isFolder) Directory.Delete(path, true);
+                else File.Delete(path);
+            }
+            catch (Exception ex) { iOS26Dialog.Show($"删除失败：{ex.Message}", "错误", DialogIcon.Error); }
+            ShowContentTab(_contentCategory);
+        }
+
+        private async Task CheckAndUpdateModsAsync(string modsDir)
+        {
+            if (!Directory.Exists(modsDir))
+            {
+                iOS26Dialog.Show("当前实例还没有 mods 文件夹。", "检查 Mod 更新", DialogIcon.Info);
+                return;
+            }
+            var jars = Directory.GetFiles(modsDir, "*.jar");
+            if (jars.Length == 0)
+            {
+                iOS26Dialog.Show("mods 文件夹中没有已启用的 .jar 模组。", "检查 Mod 更新", DialogIcon.Info);
+                return;
+            }
+
+            var mainVm = Application.Current?.MainWindow?.DataContext as MainViewModel;
+            mainVm?.NotificationService.ShowInfo("检查 Mod 更新", $"正在计算 {jars.Length} 个模组的 SHA-1 并批量查询 Modrinth…");
+
+            try
+            {
+                var sha1Map = await Task.Run(() =>
                 {
-                    string? parentDir = Path.GetDirectoryName(path);
-                    if (!string.IsNullOrEmpty(parentDir)) OpenFolder(parentDir);
+                    var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var jar in jars)
+                    {
+                        try
+                        {
+                            using var sha1 = System.Security.Cryptography.SHA1.Create();
+                            using var fs = File.OpenRead(jar);
+                            map[Convert.ToHexString(sha1.ComputeHash(fs)).ToLowerInvariant()] = jar;
+                        }
+                        catch { }
+                    }
+                    return map;
+                });
+
+                var modrinth = new Services.Ecosystem.ModrinthService();
+                var updates = await modrinth.CheckModUpdatesBatchAsync(sha1Map, InferLoaderSlug(_version), InferMinecraftVersion(_version.Id));
+
+                if (updates.Count == 0)
+                {
+                    iOS26Dialog.Show($"已检查 {sha1Map.Count} 个 Mod，全部已是最新版本。", "检查 Mod 更新", DialogIcon.Success);
                     return;
                 }
-                Process.Start(new ProcessStartInfo(path)
+
+                var preview = updates.Take(10).Select(u => $"• {u.CurrentFileName} → {u.NewVersionNumber}").ToList();
+                if (updates.Count > 10) preview.Add($"…以及其余 {updates.Count - 10} 个 Mod");
+
+                if (iOS26Dialog.Show($"发现 {updates.Count} 个可更新 Mod：\n\n{string.Join("\n", preview)}\n\n旧版会自动备份至 mods\\.backup\\，是否全部更新？",
+                    "发现 Mod 更新", DialogIcon.Info, DialogButtons.YesNo) != true) return;
+
+                string backupDir = Path.Combine(modsDir, ".backup");
+                Directory.CreateDirectory(backupDir);
+                var downloader = new Services.Network.DownloadService(maxConcurrency: 4);
+                int okCount = 0;
+                foreach (var u in updates)
                 {
-                    UseShellExecute = true
-                });
+                    try
+                    {
+                        string dest = Path.Combine(modsDir, u.NewFileName);
+                        string tmp = dest + ".new";
+                        await downloader.DownloadFileAsync(u.DownloadUrl, tmp, string.IsNullOrEmpty(u.NewSha1) ? null : u.NewSha1);
+                        if (File.Exists(u.FilePath)) File.Move(u.FilePath, Path.Combine(backupDir, Path.GetFileName(u.FilePath)), overwrite: true);
+                        File.Move(tmp, dest, overwrite: true);
+                        okCount++;
+                    }
+                    catch { }
+                }
+
+                ShowContentTab("mods");
+                iOS26Dialog.Show($"已成功更新 {okCount} / {updates.Count} 个 Mod。", "更新完成", DialogIcon.Success);
             }
             catch (Exception ex)
             {
-                iOS26Dialog.Show("打开失败: " + ex.Message, "错误", DialogIcon.Error, DialogButtons.OK);
+                iOS26Dialog.Show($"检查更新失败：{ex.Message}", "错误", DialogIcon.Error);
             }
         }
-    
-        private void ToggleContent(string path, bool enable)
+
+        // ═════════════════════════ 通用小工具 ═════════════════════════
+
+        private static string FormatFileMeta(string file, bool disabled)
         {
             try
             {
-                string text = ((!enable) ? (path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? path : (path + ".disabled")) : (path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? path.Substring(0, path.Length - ".disabled".Length) : path));
-                if (text != path && File.Exists(path))
-                {
-                    File.Move(path, text);
-                }
+                var fi = new FileInfo(file);
+                string size = fi.Length < 1024 ? $"{fi.Length} B"
+                    : fi.Length < 1048576 ? $"{fi.Length / 1024.0:F1} KB"
+                    : $"{fi.Length / 1048576.0:F1} MB";
+                return (disabled ? "已禁用 · " : "") + $"{size} · {fi.LastWriteTime:yyyy-MM-dd HH:mm}";
             }
-            catch (Exception ex)
-            {
-                iOS26Dialog.Show("操作失败: " + ex.Message, "错误", DialogIcon.Error, DialogButtons.OK);
-            }
-            ShowContentTab(_contentCategory);
+            catch { return ""; }
         }
-    
-        private void DeleteContentEntry(string path, bool isDirectory, string label)
+
+        private static string DetectLoaderDisplayName(GameInstance v)
         {
-            string fileName = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
-            if (iOS26Dialog.Show("确定要删除" + label + " \"" + fileName + "\" 吗？此操作不可恢复！", "删除" + label, DialogIcon.Warning, DialogButtons.YesNo) != true)
+            string? slug = InferLoaderSlug(v);
+            return slug switch
             {
-                return;
-            }
+                "fabric" => "Fabric",
+                "neoforge" => "NeoForge",
+                "forge" => "Forge",
+                "quilt" => "Quilt",
+                _ => "Vanilla"
+            };
+        }
+
+        private static string? InferLoaderSlug(GameInstance v)
+        {
+            string id = v.Id.ToLowerInvariant();
+            if (id.Contains("neoforge")) return "neoforge";
+            if (id.Contains("fabric")) return "fabric";
+            if (id.Contains("quilt")) return "quilt";
+            if (id.Contains("forge")) return "forge";
+            if (v.Libraries.Any(l => l.Name.Contains("fabricmc", StringComparison.OrdinalIgnoreCase))) return "fabric";
+            if (v.Libraries.Any(l => l.Name.Contains("neoforged", StringComparison.OrdinalIgnoreCase))) return "neoforge";
+            if (v.Libraries.Any(l => l.Name.Contains("minecraftforge", StringComparison.OrdinalIgnoreCase))) return "forge";
+            return null;
+        }
+
+        private static string? InferMinecraftVersion(string versionId)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(versionId ?? string.Empty, @"\b(1\.\d+(?:\.\d+)?|\d{2}\.\d+(?:\.\d+)?)\b");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        private static Brush Themed(string key)
+            => Application.Current?.TryFindResource(key) as Brush ?? new SolidColorBrush(Color.FromRgb(136, 140, 148));
+
+        private static void OpenFolder(string path)
+        {
             try
             {
-                if (isDirectory)
-                {
-                    Directory.Delete(path, recursive: true);
-                }
-                else
-                {
-                    File.Delete(path);
-                }
+                Directory.CreateDirectory(path);
+                Process.Start(new ProcessStartInfo("explorer.exe", path) { UseShellExecute = true });
             }
-            catch (Exception ex)
-            {
-                iOS26Dialog.Show("删除失败: " + ex.Message, "错误", DialogIcon.Error, DialogButtons.OK);
-            }
-            ShowContentTab(_contentCategory);
+            catch { }
         }
-    
-        private bool InspectForModLoader()
-        {
-            if (_version.Id.Contains("Fabric", StringComparison.OrdinalIgnoreCase) || _version.Id.Contains("Forge", StringComparison.OrdinalIgnoreCase) || _version.InheritsFrom.Any((string i) => i.Contains("forge") || i.Contains("fabric")))
-            {
-                return true;
-            }
-            if (_version.Libraries.Any((Library l) => l.Name.Contains("minecraftforge") || l.Name.Contains("fabricmc")))
-            {
-                return true;
-            }
-            return false;
-        }
-    
-        private void ShowSettingsTab()
-        {
-            ContentArea.Children.Clear();
-            StackPanel stackPanel = new StackPanel();
-            Border border = new Border
-            {
-                Background = Themed("InfoGlassBrush"),
-                BorderBrush = Themed("GlassBorderBrush"),
-                BorderThickness = new Thickness(1.0),
-                CornerRadius = new CornerRadius(16.0),
-                Padding = new Thickness(15.0, 10.0, 15.0, 10.0),
-                Margin = new Thickness(0.0, 0.0, 0.0, 20.0)
-            };
-            border.Child = new TextBlock
-            {
-                Text = "ℹ\ufe0f 这些设置只对该游戏版本生效，不影响其他版本。",
-                Foreground = Themed("InfoBrush"),
-                FontSize = 13.0
-            };
-            stackPanel.Children.Add(border);
-            List<UIElement> list = new List<UIElement>();
-            // ── 这三项以前是「只有界面、没有行为」的空壳 ─────────────────────
-            //   改了不保存、启动时也不读，等于摆了一批假控件。现在接到 _settings 并落盘。
-            //   文本框用 LostFocus 而不是 TextChanged：否则每敲一个键就写一次 JSON。
-            var isolationCombo = CreateComboBox(new string[2] { "开启", "关闭" },
-                _settings?.VersionIsolation == false ? 1 : 0);
-            isolationCombo.SelectionChanged += delegate
-            {
-                if (!IsLoaded || _settings == null) return;
-                _settings.VersionIsolation = isolationCombo.SelectedIndex == 0;
-                SaveVersionSettings();
-            };
-            list.Add(CreateSettingItem("版本隔离", isolationCombo));
-
-            var titleBox = CreateTextBox(string.IsNullOrEmpty(_settings?.WindowTitle) ? "跟随全局设置" : _settings!.WindowTitle);
-            titleBox.LostFocus += delegate
-            {
-                if (_settings == null) return;
-                _settings.WindowTitle = Equals(titleBox.Text, "跟随全局设置") ? "" : titleBox.Text.Trim();
-                SaveVersionSettings();
-            };
-            list.Add(CreateSettingItem("游戏窗口标题", titleBox));
-
-            var infoBox = CreateTextBox(string.IsNullOrEmpty(_settings?.CustomInfo) ? "跟随全局设置" : _settings!.CustomInfo);
-            infoBox.LostFocus += delegate
-            {
-                if (_settings == null) return;
-                _settings.CustomInfo = Equals(infoBox.Text, "跟随全局设置") ? "" : infoBox.Text.Trim();
-                SaveVersionSettings();
-            };
-            list.Add(CreateSettingItem("自定义信息", infoBox));
-            int selectedIndex = 0;
-            VersionSettings? settings = _settings;
-            if (settings != null && settings.MemoryMode == MemoryAllocation.Custom)
-            {
-                selectedIndex = (string.IsNullOrEmpty(settings.JavaPath) ? 1 : 2);
-            }
-            _javaCombo = CreateComboBox(new string[3] { "跟随全局设置", "智能匹配 (Auto)", "自定义..." }, selectedIndex);
-            _javaCombo.SelectionChanged += JavaCombo_SelectionChanged;
-            list.Add(CreateSettingItem("游戏 Java", _javaCombo));
-            stackPanel.Children.Add(CreateSettingsGroup("启动选项", list.ToArray()));
-            StackPanel stackPanel2 = new StackPanel();
-            StackPanel stackPanel3 = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0.0, 0.0, 0.0, 15.0)
-            };
-            // ⚠ 这三个单选框以前点了也不生效：不写 _settings、不保存，
-            //   所以「自定义内存」永远切不过去。现在按当前模式初始化并写回。
-            var followRadio = CreateRadioButton("跟随全局设置", isChecked: _settings?.MemoryMode != MemoryAllocation.Custom);
-            var autoRadio = CreateRadioButton("自动配置", isChecked: false);
-            var customRadio = CreateRadioButton("自定义", isChecked: _settings?.MemoryMode == MemoryAllocation.Custom);
-
-            void OnMemoryMode(RadioButton r, MemoryAllocation mode)
-            {
-                r.Checked += delegate
-                {
-                    if (!IsLoaded || _settings == null) return;
-                    if (_settings.MemoryMode == mode) return;
-                    _settings.MemoryMode = mode;
-                    SaveVersionSettings();
-                    _applyMemoryModeAvailability?.Invoke();
-                };
-            }
-            OnMemoryMode(followRadio, MemoryAllocation.FollowGlobal);
-            OnMemoryMode(autoRadio, MemoryAllocation.Auto);
-            OnMemoryMode(customRadio, MemoryAllocation.Custom);
-
-            stackPanel3.Children.Add(followRadio);
-            stackPanel3.Children.Add(autoRadio);
-            stackPanel3.Children.Add(customRadio);
-            stackPanel2.Children.Add(CreateSettingItem("游戏内存", stackPanel3));
-            var memorySliderHost = CreateRealMemorySlider();
-            stackPanel2.Children.Add(CreateSettingItem(" ", memorySliderHost));
-
-            // 非「自定义」时把内存滑块置灰，避免「明明是跟随全局却还能拖」的错觉
-            void ApplyMemoryModeAvailabilityCore()
-            {
-                memorySliderHost.IsEnabled = _settings?.MemoryMode == MemoryAllocation.Custom;
-                memorySliderHost.Opacity = memorySliderHost.IsEnabled ? 1.0 : 0.45;
-            }
-            ApplyMemoryModeAvailabilityCore();
-            _applyMemoryModeAvailability = ApplyMemoryModeAvailabilityCore;
-                        var memOptCombo = CreateComboBox(new string[3] { "跟随全局设置", "开启", "关闭" },
-                Math.Max(0, Math.Min(2, _settings?.MemoryOptimizeIndex ?? 0)));
-            memOptCombo.SelectionChanged += delegate
-            {
-                if (!IsLoaded || _settings == null) return;
-                _settings.MemoryOptimizeIndex = memOptCombo.SelectedIndex;
-                SaveVersionSettings();
-            };
-            stackPanel2.Children.Add(CreateSettingItem("启动游戏前进行内存优化", memOptCombo));
-            Grid grid = new Grid
-            {
-                Margin = new Thickness(0.0, 10.0, 0.0, 0.0)
-            };
-            grid.RowDefinitions.Add(new RowDefinition
-            {
-                Height = GridLength.Auto
-            });
-            grid.RowDefinitions.Add(new RowDefinition
-            {
-                Height = GridLength.Auto
-            });
-            Grid grid2 = new Grid
-            {
-                Height = 4.0,
-                Margin = new Thickness(0.0, 0.0, 0.0, 5.0)
-            };
-            grid2.Children.Add(new Border
-            {
-                Background = Themed("Surface4Brush"),
-                CornerRadius = new CornerRadius(2.0)
-            });
-            grid2.Children.Add(new Border
-            {
-                Background = Themed("AccentBrush"),
-                Width = 250.0,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(2.0)
-            });
-            Grid grid3 = new Grid();
-            grid3.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = new GridLength(1.0, GridUnitType.Star)
-            });
-            grid3.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = GridLength.Auto
-            });
-            long totalSystemMemoryMB = LaunchService.GetTotalSystemMemoryMB();
-            int num = _settings?.MaxMemoryMB ?? 4096;
-            grid3.Children.Add(new TextBlock
-            {
-                Text = $"系统内存 {(double)totalSystemMemoryMB / 1024.0:F1} GB",
-                Foreground = Utilities.ThemeBrush.TextSecondary,
-                FontSize = 12.0
-            });
-            TextBlock element = new TextBlock
-            {
-                Text = $"游戏分配 {(double)num / 1024.0:F1} GB",
-                Foreground = Utilities.ThemeBrush.TextSecondary,
-                FontSize = 12.0
-            };
-            Grid.SetColumn(element, 1);
-            grid3.Children.Add(element);
-            grid.Children.Add(grid2);
-            Grid.SetRow(grid3, 1);
-            grid.Children.Add(grid3);
-            stackPanel2.Children.Add(grid);
-            UIElementCollection children = stackPanel.Children;
-            UIElement[] items = new StackPanel[1] { stackPanel2 };
-            children.Add(CreateSettingsGroup("游戏内存", items));
-            List<UIElement> list2 = new List<UIElement>();
-            _jvmArgsBox = CreateTextBox(string.IsNullOrEmpty(_customJvmArgs) ? "跟随全局设置" : _customJvmArgs, 60.0);
-            _jvmArgsBox.TextChanged += delegate
-            {
-                if (base.IsLoaded)
-                {
-                    _customJvmArgs = _jvmArgsBox.Text;
-                }
-            };
-            list2.Add(CreateSettingItem("Java 虚拟机参数", _jvmArgsBox));
-            // 这两项同样原来只会显示不会生效，现在接到 _settings（失焦落盘）。
-            var gameArgsBox = CreateTextBox(string.IsNullOrEmpty(_settings?.GameArgs) ? "留空则不追加参数" : _settings!.GameArgs);
-            gameArgsBox.LostFocus += delegate
-            {
-                if (_settings == null) return;
-                _settings.GameArgs = Equals(gameArgsBox.Text, "留空则不追加参数") ? "" : gameArgsBox.Text.Trim();
-                SaveVersionSettings();
-            };
-            list2.Add(CreateSettingItem("游戏参数", gameArgsBox));
-
-            var preCmdBox = CreateTextBox(_settings?.PreLaunchCommand ?? "");
-            preCmdBox.LostFocus += delegate
-            {
-                if (_settings == null) return;
-                _settings.PreLaunchCommand = preCmdBox.Text.Trim();
-                SaveVersionSettings();
-            };
-            list2.Add(CreateSettingItem("启动前执行命令", preCmdBox));
-            StackPanel stackPanel4 = new StackPanel();
-            // ⚠ 这四个勾选原来只是摆着：不写 _settings、不保存、启动时也不读。
-            //   现在全部接到 _settings（Checked/Unchecked 都落盘），并由 GameService / LaunchService 读写。
-            CheckBox AddAdvanced(string text, bool initial, Action<bool> apply)
-            {
-                var cb = CreateCheckbox(text, isChecked: initial);
-                RoutedEventHandler sync = delegate
-                {
-                    if (!IsLoaded || _settings == null) return;
-                    apply(cb.IsChecked == true);
-                    SaveVersionSettings();
-                };
-                cb.Checked += sync;
-                cb.Unchecked += sync;
-                return cb;
-            }
-            stackPanel4.Children.Add(AddAdvanced("禁止更新 Mod", _settings?.DisableModUpdate ?? false,
-                v => { if (_settings != null) _settings.DisableModUpdate = v; }));
-            stackPanel4.Children.Add(AddAdvanced("忽略 Java 兼容性警告", _settings?.IgnoreJavaCompatibility ?? false,
-                v => { if (_settings != null) _settings.IgnoreJavaCompatibility = v; }));
-            stackPanel4.Children.Add(AddAdvanced("关闭文件校验", _settings?.DisableFileVerify ?? false,
-                v => { if (_settings != null) _settings.DisableFileVerify = v; }));
-            stackPanel4.Children.Add(AddAdvanced("禁用 Java Launch Wrapper", _settings?.DisableLaunchWrapper ?? false,
-                v => { if (_settings != null) _settings.DisableLaunchWrapper = v; }));
-            Grid grid4 = new Grid
-            {
-                Margin = new Thickness(120.0, 0.0, 0.0, 0.0)
-            };
-            grid4.Children.Add(stackPanel4);
-            list2.Add(grid4);
-            stackPanel.Children.Add(CreateSettingsGroup("高级选项", list2.ToArray()));
-            Button button = new Button();
-            button.Content = "➜ 全局设置";
-            button.Padding = new Thickness(20.0, 8.0, 20.0, 8.0);
-            button.HorizontalAlignment = HorizontalAlignment.Center;
-            button.Margin = new Thickness(0.0, 20.0, 0.0, 20.0);
-            button.Style = (Style)FindResource(typeof(Button));
-            Button button2 = button;
-            button2.Click += delegate
-            {
-                if (Application.Current.MainWindow is MainWindow mainWindow)
-                {
-                    mainWindow.NavigateTo("settings");
-                }
-                else if (base.NavigationService.CanGoBack)
-                {
-                    base.NavigationService.Navigate(new SettingsPage());
-                }
-            };
-            stackPanel.Children.Add(button2);
-            ContentArea.Children.Add(stackPanel);
-        }
-    
-        // --- Overview tab ---
-        /// <summary>
-        /// 「概览」标签。内容宿主 <see cref="OverviewPanel"/> 在 XAML 里静态声明
-        /// （颜色 / 圆角 / 描边全部 DynamicResource，主题切换实时生效），这里只刷新数据并挂回内容区。
-        ///
-        /// 注意：本方法<b>自己</b>把内容 Add 进 <see cref="ContentArea"/>。
-        /// 旧实现在 TabButton_Click 里写的是 <c>SwitchToTab(() =&gt; CreateOverviewContent())</c>，
-        /// 而 SwitchToTab 收的是 <see cref="Action"/>，返回值被直接丢掉 ——
-        /// ContentArea 刚被 Clear 就再没有东西加回去，这就是「概览」永远空白的根因。
-        /// </summary>
-        private void ShowOverviewTab()
-        {
-            ContentArea.Children.Clear();
-            ContentArea.Children.Add(CreateOverviewContent());
-            TabOverview.IsChecked = true;
-        }
-
-        private UIElement CreateOverviewContent()
-        {
-            RefreshOverviewPanel();
-            OverviewPanel.Visibility = Visibility.Visible;
-            return OverviewPanel;
-        }
-
-        /// <summary>把版本 / Java / 内存 / 游玩统计灌进 XAML 里声明好的概览卡片。</summary>
-        private void RefreshOverviewPanel()
-        {
-            var cfg = TsuruLauncher.Services.ConfigService.Instance.Settings;
-
-            string gameDir = string.IsNullOrEmpty(_version.GameDir) ? _version.RootPath : _version.GameDir;
-            bool isolated = !string.IsNullOrEmpty(_version.RootPath)
-                && !string.Equals(_version.GameDir, _version.RootPath, StringComparison.OrdinalIgnoreCase);
-
-            string customName = _settings?.CustomName ?? string.Empty;
-            OverviewName.Text = string.IsNullOrEmpty(customName) ? _version.Id : customName;
-            OverviewSubtitle.Text = "类型: " + DescribeVersionType(_version.Type)
-                + " · 加载器: " + DetectLoaderName()
-                + " · 需要 Java " + _version.RequiredJavaVersion + "+";
-            OverviewIsolation.Text = isolated ? "📌 版本隔离" : "🌐 全局共享";
-
-            OverviewInfoName.Text = _version.Id;
-            OverviewInfoType.Text = DescribeVersionType(_version.Type);
-            OverviewInfoLoader.Text = DetectLoaderName();
-            OverviewInfoDir.Text = string.IsNullOrEmpty(gameDir) ? "未设置" : gameDir;
-            OverviewInfoDir.ToolTip = gameDir;
-
-            // Java：版本自己的设置优先，否则回落到全局
-            string javaPath = _settings?.JavaPath ?? string.Empty;
-            string javaSource = "版本设置";
-            if (string.IsNullOrEmpty(javaPath))
-            {
-                javaPath = cfg.JavaPath;
-                javaSource = "全局设置";
-            }
-            OverviewInfoJava.Text = string.IsNullOrEmpty(javaPath)
-                ? "未检测到，启动时自动匹配"
-                : javaPath + "（" + javaSource + "）";
-            OverviewInfoJava.ToolTip = javaPath;
-
-            // 内存：模式 + 上限 / 下限
-            int maxMb = _settings?.MaxMemoryMB ?? cfg.MaxRam;
-            int minMb = _settings?.MinMemoryMB ?? cfg.MinRam;
-            OverviewInfoMemory.Text = (maxMb / 1024.0).ToString("F1") + " GB（最小 " + minMb + " MB · "
-                + DescribeMemoryMode(_settings?.MemoryMode) + "）";
-
-            OverviewLastPlayed.Text = DescribeLastPlayed(cfg.LastLaunchUtc);
-            OverviewPlayTime.Text = cfg.TotalPlaySeconds >= 3600
-                ? (cfg.TotalPlaySeconds / 3600.0).ToString("F1") + " h"
-                : (cfg.TotalPlaySeconds / 60) + " min";
-            OverviewLaunchCount.Text = cfg.LaunchCount + " 次";
-            OverviewSystemMemory.Text = (GetSystemMemoryMb() / 1024.0).ToString("F1") + " GB";
-        }
-
-        private static long? _systemMemoryMbCache;
-
-        /// <summary>WMI 查询有开销，缓存一次（概览 + 设置页都会用到）。</summary>
-        private static long GetSystemMemoryMb()
-        {
-            if (_systemMemoryMbCache == null)
-            {
-                try { _systemMemoryMbCache = TsuruLauncher.Services.LaunchService.GetTotalSystemMemoryMB(); }
-                catch { _systemMemoryMbCache = 8192; }
-            }
-            return _systemMemoryMbCache.Value;
-        }
-
-        private static string DescribeVersionType(string? type)
-        {
-            string value = (type ?? string.Empty).Trim();
-            switch (value.ToLowerInvariant())
-            {
-                case "release": return "正式版 (release)";
-                case "snapshot": return "快照版 (snapshot)";
-                case "old_beta": return "远古 Beta";
-                case "old_alpha": return "远古 Alpha";
-                default: return string.IsNullOrEmpty(value) ? "未知" : value;
-            }
-        }
-
-        private static string DescribeMemoryMode(MemoryAllocation? mode)
-        {
-            switch (mode)
-            {
-                case MemoryAllocation.Auto: return "自动配置";
-                case MemoryAllocation.Custom: return "自定义";
-                default: return "跟随全局设置";
-            }
-        }
-
-        /// <summary>从版本 id / inheritsFrom / libraries 里判断加载器。</summary>
-        private string DetectLoaderName()
-        {
-            var haystack = new List<string> { _version.Id ?? string.Empty };
-            if (_version.InheritsFrom != null) haystack.AddRange(_version.InheritsFrom);
-            if (_version.Libraries != null)
-                foreach (var library in _version.Libraries) haystack.Add(library?.Name ?? string.Empty);
-
-            string joined = string.Join(" | ", haystack).ToLowerInvariant();
-            if (joined.Contains("neoforge")) return "NeoForge";
-            if (joined.Contains("forge")) return "Forge";
-            if (joined.Contains("fabric")) return "Fabric";
-            if (joined.Contains("quilt")) return "Quilt";
-            if (joined.Contains("optifine")) return "OptiFine";
-            if (joined.Contains("liteloader")) return "LiteLoader";
-            return "原版 (Vanilla)";
-        }
-
-        private static string DescribeLastPlayed(string? lastLaunchUtc)
-        {
-            if (string.IsNullOrEmpty(lastLaunchUtc)) return "从未启动";
-            if (!DateTime.TryParse(lastLaunchUtc, System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
-                    out DateTime utc))
-                return lastLaunchUtc;
-
-            DateTime local = utc.ToLocalTime();
-            double days = (DateTime.Now - local).TotalDays;
-            string relative = days < 1 ? "今天"
-                : days < 2 ? "昨天"
-                : days < 30 ? ((int)days) + " 天前"
-                : local.ToString("yyyy-MM-dd");
-            return local.ToString("yyyy-MM-dd HH:mm") + "（" + relative + "）";
-        }
-
-        private void OverviewLaunch_Click(object sender, RoutedEventArgs e) => LaunchSelectedVersion();
-
-        private void OverviewOpenDir_Click(object sender, RoutedEventArgs e) => OpenFolder(_version.GameDir);
-
-    private string GetModsPath()
-    {
-        return Path.Combine(_version.GameDir, "mods");
-    }
-
-    private CheckBox CreateCheckbox(string text, bool isChecked, bool isEnabled = true)
-    {
-        return new CheckBox
-        {
-            Content = text,
-            IsChecked = isChecked,
-            IsEnabled = isEnabled,
-            Foreground = Themed("TextPrimaryBrush"),
-            Margin = new Thickness(0.0, 0.0, 0.0, 10.0)
-        };
-    }
-
-    private RadioButton CreateRadioButton(string text, bool isChecked)
-    {
-        return new RadioButton
-        {
-            Content = text,
-            IsChecked = isChecked,
-            Foreground = Themed("TextPrimaryBrush"),
-            Margin = new Thickness(0.0, 0.0, 15.0, 0.0)
-        };
-    }
-
-    private TextBox CreateTextBox(string text, double height = 35.0)
-    {
-        return new TextBox
-        {
-            Text = text,
-            Height = height,
-            Padding = new Thickness(5.0),
-            VerticalContentAlignment = VerticalAlignment.Center
-        };
-    }
-
-    private ComboBox CreateComboBox(IEnumerable<string> items, int selectedIndex = 0)
-    {
-        return new ComboBox
-        {
-            ItemsSource = items,
-            SelectedIndex = selectedIndex,
-            Height = 35.0,
-            VerticalContentAlignment = VerticalAlignment.Center
-        };
-    }
-
-    private UIElement CreateRealMemorySlider()
-    {
-        StackPanel stackPanel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal
-        };
-        Slider slider = new Slider
-        {
-            Minimum = 1024.0,
-            Maximum = 16384.0,
-            Value = (_settings?.MaxMemoryMB ?? 4096),
-            Width = 300.0,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsSnapToTickEnabled = true,
-            TickFrequency = 512.0
-        };
-        TextBlock label = new TextBlock
-        {
-            Text = $"{slider.Value} MB",
-            Margin = new Thickness(15.0, 0.0, 0.0, 0.0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Themed("TextPrimaryBrush"),
-            MinWidth = 60.0
-        };
-        slider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
-        {
-            label.Text = $"{e.NewValue} MB";
-            if (_settings != null)
-            {
-                _settings.MaxMemoryMB = (int)e.NewValue;
-            }
-        };
-        stackPanel.Children.Add(slider);
-        stackPanel.Children.Add(label);
-        return stackPanel;
-    }
-
-    private Border CreateSettingsGroup(string title, UIElement[] items)
-    {
-        Border border = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(20, byte.MaxValue, byte.MaxValue, byte.MaxValue)),
-            CornerRadius = new CornerRadius(24.0),
-            Padding = new Thickness(20.0),
-            Margin = new Thickness(0.0, 0.0, 0.0, 20.0)
-        };
-        StackPanel stackPanel = new StackPanel();
-        stackPanel.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontWeight = FontWeights.Bold,
-            Foreground = Themed("TextPrimaryBrush"),
-            Margin = new Thickness(0.0, 0.0, 0.0, 15.0)
-        });
-        foreach (UIElement element in items)
-        {
-            stackPanel.Children.Add(element);
-        }
-        border.Child = stackPanel;
-        return border;
-    }
-
-    private Grid CreateSettingItem(string label, UIElement control)
-    {
-        Grid grid = new Grid
-        {
-            Margin = new Thickness(0.0, 0.0, 0.0, 15.0)
-        };
-        grid.ColumnDefinitions.Add(new ColumnDefinition
-        {
-            Width = new GridLength(120.0)
-        });
-        grid.ColumnDefinitions.Add(new ColumnDefinition
-        {
-            Width = new GridLength(1.0, GridUnitType.Star)
-        });
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            Foreground = Themed("TextPrimaryBrush"),
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        Grid.SetColumn(control, 1);
-        grid.Children.Add(control);
-        return grid;
-    }
-
-    private TextBlock CreateSectionHeader(string text)
-    {
-        return new TextBlock
-        {
-            Text = text,
-            FontSize = 16.0,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Themed("TextPrimaryBrush"),
-            Margin = new Thickness(0.0, 10.0, 0.0, 15.0)
-        };
-    }
-
-    private UIElement CreateModItem(string modPath)
-    {
-        string fileName = Path.GetFileName(modPath);
-        bool flag = modPath.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
-        string realJar = (flag ? modPath : modPath.Substring(0, modPath.Length - ".disabled".Length));
-        ModJarInfo modJarInfo = ModJarInspector.Inspect(realJar, !flag);
-        string text = (string.Equals(_version.GameDir, _version.RootPath, StringComparison.OrdinalIgnoreCase) ? "\ud83c\udf10 全局共享" : "\ud83d\udccc 仅此版本");
-        Border border = new Border
-        {
-            Background = Themed(flag ? "Surface4Brush" : "Surface2Brush"),
-            CornerRadius = new CornerRadius(20.0),
-            Padding = new Thickness(15.0, 10.0, 10.0, 10.0),
-            Margin = new Thickness(0.0, 0.0, 0.0, 6.0)
-        };
-        Grid grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition
-        {
-            Width = GridLength.Auto
-        });
-        grid.ColumnDefinitions.Add(new ColumnDefinition
-        {
-            Width = new GridLength(1.0, GridUnitType.Star)
-        });
-        grid.ColumnDefinitions.Add(new ColumnDefinition
-        {
-            Width = GridLength.Auto
-        });
-        CheckBox checkBox = new CheckBox
-        {
-            IsChecked = flag,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0.0, 0.0, 12.0, 0.0)
-        };
-        string capturedPath = modPath;
-        checkBox.Checked += delegate
-        {
-            ToggleMod(capturedPath, enable: true);
-        };
-        checkBox.Unchecked += delegate
-        {
-            ToggleMod(capturedPath, enable: false);
-        };
-        grid.Children.Add(checkBox);
-        StackPanel stackPanel = new StackPanel
-        {
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        stackPanel.Children.Add(new TextBlock
-        {
-            Text = modJarInfo.DisplayNameOrFile,
-            FontSize = 14.0,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Themed("TextPrimaryBrush"),
-            Opacity = (flag ? 1.0 : 0.5),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        string text2 = modJarInfo.LoaderIcon + " " + modJarInfo.DetailText;
-        if (!flag)
-        {
-            text2 = "⏸ 已禁用 · " + text2;
-        }
-        stackPanel.Children.Add(new TextBlock
-        {
-            Text = text2 + " · " + text,
-            FontSize = 11.0,
-            Foreground = Themed("TextTertiaryBrush"),
-            Margin = new Thickness(0.0, 2.0, 0.0, 0.0),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        Grid.SetColumn(stackPanel, 1);
-        grid.Children.Add(stackPanel);
-        Button button = new Button
-        {
-            Content = "\ud83d\uddd1",
-            Width = 34.0,
-            Height = 34.0,
-            Margin = new Thickness(8.0, 0.0, 0.0, 0.0),
-            Background = new SolidColorBrush(Color.FromArgb(30, byte.MaxValue, 82, 82)),
-            Foreground = Themed("DangerBrush"),
-            BorderThickness = new Thickness(0.0),
-            Cursor = Cursors.Hand,
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "删除此 Mod"
-        };
-        button.Click += delegate
-        {
-            DeleteMod(realJar, fileName);
-        };
-        Grid.SetColumn(button, 2);
-        grid.Children.Add(button);
-        border.Child = grid;
-        return border;
-    }
-
-    private void DeleteMod(string jarPath, string fileName)
-    {
-        if (iOS26Dialog.Show("确定要删除 Mod \"" + fileName + "\" 吗？此操作不可恢复！", "删除 Mod", DialogIcon.Warning, DialogButtons.YesNo) != true)
-        {
-            return;
-        }
-        try
-        {
-            if (File.Exists(jarPath))
-            {
-                File.Delete(jarPath);
-            }
-            string path = jarPath + ".disabled";
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-            ShowModsTab();
-        }
-        catch (Exception ex)
-        {
-            iOS26Dialog.Show("删除失败: " + ex.Message, "错误", DialogIcon.Error, DialogButtons.OK);
-        }
-    }
-
-    private void ToggleMod(string modPath, bool enable)
-    {
-        try
-        {
-            string text = ((!enable) ? (modPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? modPath : (modPath + ".disabled")) : (modPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? modPath.Substring(0, modPath.Length - ".disabled".Length) : modPath));
-            if (text != modPath && File.Exists(modPath))
-            {
-                File.Move(modPath, text);
-                ShowModsTab();
-            }
-        }
-        catch
-        {
-        }
-    }
-
-    private string FormatFileSize(long bytes)
-    {
-        if (bytes < 1024)
-        {
-            return bytes + " B";
-        }
-        if (bytes < 1048576)
-        {
-            return ((double)bytes / 1024.0).ToString("F1") + " KB";
-        }
-        return ((double)bytes / 1024.0 / 1024.0).ToString("F1") + " MB";
-    }
-
-    private Button CreateActionButton(string text, RoutedEventHandler clickHandler, string? bgColor = null)
-    {
-        Button button = new Button
-        {
-            Content = text,
-            Height = 40.0,
-            Padding = new Thickness(20.0, 0.0, 20.0, 0.0),
-            Margin = new Thickness(0.0, 0.0, 10.0, 10.0),
-            Background = (string.IsNullOrEmpty(bgColor) ? Themed("Surface4Brush") : new SolidColorBrush((Color)ColorConverter.ConvertFromString(bgColor))),
-            Foreground = Themed("TextPrimaryBrush"),
-            BorderThickness = new Thickness(0.0),
-            FontSize = 14.0,
-            Cursor = Cursors.Hand
-        };
-        button.Click += clickHandler;
-        return button;
-    }
-
-    private void OpenFolder(string path)
-    {
-        try
-        {
-            Directory.CreateDirectory(path);
-            Process.Start("explorer.exe", path);
-        }
-        catch
-        {
-        }
-    }
-
-    private void JavaCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_settings == null || _javaCombo == null || !base.IsLoaded)
-        {
-            return;
-        }
-        if (_javaCombo.SelectedIndex == 2)
-        {
-            OpenFileDialog openFileDialog = new OpenFileDialog
-            {
-                Filter = "Java Executable (javaw.exe;java.exe)|javaw.exe;java.exe|All Files (*.*)|*.*",
-                Title = "选择 Java 可执行文件"
-            };
-            if (openFileDialog.ShowDialog() == true)
-            {
-                _settings.JavaPath = openFileDialog.FileName;
-                _settings.MemoryMode = MemoryAllocation.Custom;
-            }
-            else
-            {
-                _javaCombo.SelectedIndex = 0;
-            }
-        }
-        else if (_javaCombo.SelectedIndex == 1)
-        {
-            _settings.JavaPath = string.Empty;
-            _settings.MemoryMode = MemoryAllocation.Custom;
-        }
-        else
-        {
-            _settings.JavaPath = string.Empty;
-            _settings.MemoryMode = MemoryAllocation.FollowGlobal;
-        }
-    }
-
-    private void LaunchSelectedVersion()
-    {
-        SaveVersionSettings();
-        if (Application.Current.MainWindow is MainWindow { DataContext: MainViewModel dataContext })
-        {
-            GameInstance? gameInstance = dataContext.GameVersions.FirstOrDefault((GameInstance v) => v.Id == _version.Id);
-            if (gameInstance != null)
-            {
-                dataContext.SelectedVersion = gameInstance;
-                if (dataContext.LaunchGameCommand.CanExecute(null))
-                {
-                    dataContext.LaunchGameCommand.Execute(null);
-                }
-                return;
-            }
-        }
-        iOS26Dialog.Show("未找到对应版本，请返回主页选择版本", "提示", DialogIcon.Warning, DialogButtons.OK);
-    }
-
-    private async Task DeleteVersionAsync()
-    {
-        if (iOS26Dialog.Show("确定要删除版本 \"" + _version.Id + "\" 吗？此操作不可恢复！", "删除版本", DialogIcon.Warning, DialogButtons.YesNo) != true)
-        {
-            return;
-        }
-        try
-        {
-            await Task.Run(delegate
-            {
-                string path = Path.Combine(_version.RootPath, "versions", _version.Id);
-                if (Directory.Exists(path))
-                {
-                    Directory.Delete(path, recursive: true);
-                }
-            });
-            iOS26Dialog.Show("版本已删除", "成功", DialogIcon.Info, DialogButtons.OK);
-            if (Application.Current.MainWindow is MainWindow { DataContext: MainViewModel vm })
-            {
-                await vm.LoadVersionsAsync();
-            }
-            if (base.NavigationService.CanGoBack)
-            {
-                base.NavigationService.GoBack();
-            }
-        }
-        catch (Exception ex)
-        {
-            iOS26Dialog.Show("删除失败: " + ex.Message, "错误", DialogIcon.Error, DialogButtons.OK);
-        }
-    }
-
-    private string GetString(string key)
-    {
-        if (FindResource(key) is string result)
-        {
-            return result;
-        }
-        return "[" + key + "]";
-    }
-
     }
 }

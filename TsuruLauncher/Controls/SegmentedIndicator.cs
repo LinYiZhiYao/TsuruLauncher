@@ -450,7 +450,17 @@ namespace TsuruLauncher.Controls
             var st = GetState(host);
             if (st == null) return;
             if (!host.IsVisible) { st.Positioned = false; st.Shown = false; return; }
+
+            // 从 Collapsed 刚切为 Visible 时，子树可能尚未完成首次 Measure/Arrange 或 VisualTree 挂载：
+            // 同步补一次，同时排到 Loaded 优先级再重新 Scan + UpdateCore，确保指示块 100% 现身并精准对齐。
+            Scan(st);
             UpdateCore(st, animate: false, reason: "visible");
+            host.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (GetState(host) != st || !host.IsVisible) return;
+                Scan(st);
+                UpdateCore(st, animate: false, reason: "visible-loaded");
+            }), DispatcherPriority.Loaded);
         }
 
         private static void OnItemSizeChanged(object sender, SizeChangedEventArgs e)

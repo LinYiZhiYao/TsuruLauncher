@@ -90,6 +90,14 @@ namespace TsuruLauncher.Views
             UpdateSystemMemoryInfo();
             UpdateMemorySlidersState();
             UpdateTokenStatus();
+            RefreshDiskCacheSizeAsync();
+        }
+
+        private async void RefreshDiskCacheSizeAsync()
+        {
+            if (DiskCacheSizeText == null) return;
+            long bytes = await System.Threading.Tasks.Task.Run(() => Services.DiskCacheService.GetTotalCacheBytes());
+            DiskCacheSizeText.Text = $"当前占用：{Services.DiskCacheService.FormatBytes(bytes)}（位于 %LOCALAPPDATA%\\TsuruLauncher\\cache）";
         }
 
         private void UpdateTokenStatus()
@@ -1063,6 +1071,36 @@ namespace TsuruLauncher.Views
                 vm.ConfigService.Settings.ModrinthApiBaseUrl = defaultUrl;
                 vm.ConfigService.SaveConfigDebounced();
             }
+            Services.Ecosystem.ModrinthService.ClearCache();
+        }
+
+        private void PreferModrinthMirror_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            if (DataContext is ViewModels.MainViewModel vm)
+            {
+                vm.ConfigService.Settings.PreferModrinthMirror = PreferModrinthMirrorToggle.IsChecked == true;
+                vm.ConfigService.SaveConfigDebounced();
+                Services.Ecosystem.ModrinthService.ClearCache();
+            }
+        }
+
+        private void GenerationalZgc_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            if (DataContext is ViewModels.MainViewModel vm)
+            {
+                vm.ConfigService.Settings.UseGenerationalZgc = GenerationalZgcToggle.IsChecked == true;
+                vm.ConfigService.SaveConfigDebounced();
+            }
+        }
+
+        private void ClearDiskCache_Click(object sender, RoutedEventArgs e)
+        {
+            Services.DiskCacheService.ClearAll();
+            RefreshDiskCacheSizeAsync();
+            if (DataContext is ViewModels.MainViewModel vm)
+                vm.NotificationService.ShowSuccess("缓存已清理", "已释放磁盘图标、清单与壁纸模糊缓存。");
         }
     }
 }

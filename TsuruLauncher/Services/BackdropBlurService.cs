@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -21,13 +22,38 @@ namespace TsuruLauncher.Services
     public static class BackdropBlurService
     {
         /// <summary>
-        /// 生成柔和的离屏模糊背景位图。radius &lt;= 0.5 时返回原始冻结图像。
+        /// 生成柔和的离屏模糊背景位图（支持可选 cacheKey 磁盘 PNG 缓存，二次启动直接读盘跳过 BoxBlur）。
+        /// radius &lt;= 0.5 时返回原始冻结图像。
         /// </summary>
         public static async Task<ImageSource> CreateBlurredAsync(
-            BitmapSource source, double radius, CancellationToken ct = default)
+            BitmapSource source, double radius, CancellationToken ct = default, string? cacheKey = null)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             if (radius <= 0.5) return source;
+
+            string? diskPath = null;
+            if (!string.IsNullOrWhiteSpace(cacheKey))
+            {
+                try
+                {
+                    diskPath = DiskCacheService.GetBlurCachePath($"{cacheKey}|r={Math.Round(radius, 1)}");
+                    if (File.Exists(diskPath))
+                    {
+                        var cachedImg = await Task.Run(() =>
+                        {
+                            var bmp = new BitmapImage();
+                            bmp.BeginInit();
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.UriSource = new Uri(diskPath, UriKind.Absolute);
+                            bmp.EndInit();
+                            bmp.Freeze();
+                            return bmp;
+                        }, ct).ConfigureAwait(false);
+                        return cachedImg;
+                    }
+                }
+                catch { diskPath = null; }
+            }
 
             // 先在调用方拿到冻结的 BGRA32 降采样像素，避免跨线程访问未冻结对象
             int srcW = source.PixelWidth;
@@ -80,6 +106,25 @@ namespace TsuruLauncher.Services
 
             var wb = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, blurred, stride);
             wb.Freeze();
+
+            if (!string.IsNullOrEmpty(diskPath))
+            {
+                string savePath = diskPath;
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        var encoder = new PngBitmapEncoder();
+                        encoder.Frames.Add(BitmapFrame.Create(wb));
+                        string tmp = savePath + ".tmp";
+                        using (var fs = File.Create(tmp)) encoder.Save(fs);
+                        File.Move(tmp, savePath, overwrite: true);
+                        DiskCacheService.PruneBlurCache();
+                    }
+                    catch { }
+                });
+            }
+
             return wb;
         }
 

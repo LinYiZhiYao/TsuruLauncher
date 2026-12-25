@@ -1,7 +1,9 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using TsuruLauncher.Services.Animation;
 using TsuruLauncher.ViewModels;
 
@@ -18,20 +20,19 @@ namespace TsuruLauncher.Views
             VM.Initialize(version);
             VM.PropertyChanged += VM_PropertyChanged;
             Loaded += LoaderSelectionPage_Loaded;
+            Unloaded += (_, __) => VM.PropertyChanged -= VM_PropertyChanged;
         }
 
         private void LoaderSelectionPage_Loaded(object sender, RoutedEventArgs e)
         {
             if (LoaderPanel != null)
             {
-                PageTransition.PlayStaggeredIn(LoaderPanel, staggerMs: 60);
+                PageTransition.PlayStaggeredIn(LoaderPanel, staggerMs: 55);
             }
         }
 
-        private void VM_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        private void VM_PropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            // ⚠ 之前只处理「展开」不处理「收起」—— 收起时面板直接消失（硬切）。
-            //   现在两个方向都做：淡入淡出 + 位移 + 高度动画。
             switch (e.PropertyName)
             {
                 case nameof(LoaderSelectionViewModel.ForgeExpanded):
@@ -43,47 +44,60 @@ namespace TsuruLauncher.Views
                 case nameof(LoaderSelectionViewModel.OptifineExpanded):
                     TogglePanel(OptifineExpandPanel, VM.OptifineExpanded);
                     break;
+                // 异步拉取完加载器版本后重新测高展开，彻底解决首次展开被锁在 18px 的问题
+                case nameof(LoaderSelectionViewModel.IsForgeLoading) when !VM.IsForgeLoading && VM.ForgeExpanded:
+                    ScheduleRemeasure(ForgeExpandPanel);
+                    break;
+                case nameof(LoaderSelectionViewModel.IsFabricLoading) when !VM.IsFabricLoading && VM.FabricExpanded:
+                    ScheduleRemeasure(FabricExpandPanel);
+                    break;
+                case nameof(LoaderSelectionViewModel.IsOptifineLoading) when !VM.IsOptifineLoading && VM.OptifineExpanded:
+                    ScheduleRemeasure(OptifineExpandPanel);
+                    break;
+                case nameof(LoaderSelectionViewModel.ForgeFilterText) when VM.ForgeExpanded:
+                    ScheduleRemeasure(ForgeExpandPanel);
+                    break;
+                case nameof(LoaderSelectionViewModel.FabricFilterText) when VM.FabricExpanded:
+                    ScheduleRemeasure(FabricExpandPanel);
+                    break;
+                case nameof(LoaderSelectionViewModel.OptifineFilterText) when VM.OptifineExpanded:
+                    ScheduleRemeasure(OptifineExpandPanel);
+                    break;
             }
         }
 
-        /// <summary>展开 / 收起一个面板（两个方向都有动画）。</summary>
+        private void ScheduleRemeasure(FrameworkElement? panel)
+        {
+            if (panel == null) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => AnimateExpandHeight(panel, expand: true)));
+        }
+
         private static void TogglePanel(FrameworkElement? panel, bool expand)
         {
             if (panel == null) return;
-
-            PageTransition.PlayExpandCollapse(panel, expand);   // 淡入淡出 + 位移
-            AnimateExpandHeight(panel, expand);                 // 高度 0 ⇄ 内容实测高度
+            PageTransition.PlayExpandCollapse(panel, expand);
+            AnimateExpandHeight(panel, expand);
         }
 
-        /// <summary>
-        /// 把 MaxHeight 从 0 动到**内容实测高度**。
-        ///
-        /// ⚠ 两个坑：
-        ///   1) 不能用 Visibility 绑定做展开收起 —— 那是硬切；
-        ///   2) 也不能把 MaxHeight 动到一个固定大值（比如 3000）——
-        ///      内容只有 200px 时，动画会在 7% 处就"跳"到最终高度，看起来还是硬切。
-        ///      必须先用 Measure 量出真实高度。
-        /// </summary>
         private static void AnimateExpandHeight(FrameworkElement panel, bool expand)
         {
             try
             {
+                double current = double.IsNaN(panel.ActualHeight) ? 0 : panel.ActualHeight;
                 double target = 0;
                 if (expand)
                 {
-                    // 量之前要把 MaxHeight 放开，否则 DesiredSize 会被夹到 0
-                    double saved = panel.MaxHeight;
+                    panel.BeginAnimation(FrameworkElement.MaxHeightProperty, null);
                     panel.MaxHeight = double.PositiveInfinity;
                     panel.Measure(new Size(
-                        panel.ActualWidth > 0 ? panel.ActualWidth : double.PositiveInfinity,
+                        panel.ActualWidth > 0 ? panel.ActualWidth : 780,
                         double.PositiveInfinity));
-                    target = panel.DesiredSize.Height;
-                    panel.MaxHeight = saved;
+                    target = Math.Max(48, Math.Min(340, panel.DesiredSize.Height));
+                    panel.MaxHeight = current;
                 }
 
                 panel.BeginAnimation(FrameworkElement.MaxHeightProperty,
-                    new DoubleAnimation(panel.MaxHeight, target,
-                        TimeSpan.FromMilliseconds(expand ? 280 : 220))
+                    new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(expand ? 260 : 200))
                     {
                         EasingFunction = AxolotlMotion.EaseInOut,
                     });
@@ -93,7 +107,7 @@ namespace TsuruLauncher.Views
 
         private void Back_Click(object sender, RoutedEventArgs e)
         {
-            if (NavigationService.CanGoBack)
+            if (NavigationService?.CanGoBack == true)
                 NavigationService.GoBack();
             else if (Application.Current.MainWindow is MainWindow mw)
                 mw.RootFrame.Navigate(new DownloadPage());

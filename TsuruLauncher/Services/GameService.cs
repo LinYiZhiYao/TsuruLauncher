@@ -212,8 +212,8 @@ namespace TsuruLauncher.Services
                    instance.LogConfig = ParseLogging(logging);
                 }
 
-                // Custom Config
-                LoadVersionConfig(instance);
+                // Custom Config（先尝试版本目录，再尝试当前 GameDir，确保关闭版本隔离后仍能读回配置）
+                LoadVersionConfig(instance, versionDir, dotMinecraftPath);
 
                 return instance;
             }
@@ -287,6 +287,10 @@ namespace TsuruLauncher.Services
 
         private IEnumerable<Library> ParseLibraries(JToken libToken)
         {
+            // 按 Mojang 规范先校验 library rules，跳过 macOS/Linux 等非 Windows 平台的依赖库
+            if (libToken["rules"] is JArray libRules && !CheckRules(libRules))
+                yield break;
+
             var name = libToken["name"]?.ToString();
             if (string.IsNullOrEmpty(name)) yield break;
 
@@ -554,9 +558,10 @@ namespace TsuruLauncher.Services
                 // features: Check feature flags like is_demo_user
                 if (features != null)
                 {
-                    // Default feature flags for now
-                    bool isDemoUser = false; // TODO: Get from account status
-                    bool hasCustomResolution = false; // TODO: Get from settings
+                    bool isDemoUser = false;
+                    var cfg = ConfigService.Instance.Settings;
+                    bool hasCustomResolution = cfg.WindowWidth > 0 && cfg.WindowHeight > 0 &&
+                                               (cfg.WindowWidth != 854 || cfg.WindowHeight != 480);
 
                     foreach (var property in features.Cast<JProperty>())
                     {
@@ -586,16 +591,24 @@ namespace TsuruLauncher.Services
             return allowed;
         }
 
-        public void LoadVersionConfig(GameInstance instance)
+        public void LoadVersionConfig(GameInstance instance, string? versionDir = null, string? dotMinecraftPath = null)
         {
             try
             {
-                string configPath = ResolveProfilePath(instance.GameDir);
+                string configPath = !string.IsNullOrEmpty(versionDir) && File.Exists(ResolveProfilePath(versionDir))
+                    ? ResolveProfilePath(versionDir)
+                    : ResolveProfilePath(instance.GameDir);
                 if (File.Exists(configPath))
                 {
                     var json = JObject.Parse(File.ReadAllText(configPath));
+                    if (json.ContainsKey("VersionIsolation") && !string.IsNullOrEmpty(versionDir) && !string.IsNullOrEmpty(dotMinecraftPath))
+                    {
+                        bool iso = (bool?)json["VersionIsolation"] ?? true;
+                        instance.GameDir = iso ? versionDir : dotMinecraftPath;
+                    }
                     if (json.ContainsKey("UseGlobalSettings")) instance.UseGlobalSettings = (bool?)json["UseGlobalSettings"] ?? false;
                     if (json.ContainsKey("CustomMemoryMb")) instance.CustomMemoryMb = (int?)json["CustomMemoryMb"] ?? 0;
+                    if (json.ContainsKey("CustomMinMemoryMb")) instance.CustomMinMemoryMb = (int?)json["CustomMinMemoryMb"] ?? 512;
                     if (json.ContainsKey("CustomJavaPath")) instance.CustomJavaPath = json["CustomJavaPath"]?.ToString() ?? "";
                     if (json.ContainsKey("CustomJvmArgs")) instance.CustomJvmArgs = json["CustomJvmArgs"]?.ToString() ?? "";
                     // 版本设置页里那几项「以前只有界面没有行为」的配置
@@ -606,7 +619,21 @@ namespace TsuruLauncher.Services
                     if (json.ContainsKey("DisableModUpdate")) instance.DisableModUpdate = (bool?)json["DisableModUpdate"] ?? false;
                     if (json.ContainsKey("IgnoreJavaCompatibility")) instance.IgnoreJavaCompatibility = (bool?)json["IgnoreJavaCompatibility"] ?? false;
                     if (json.ContainsKey("DisableFileVerify")) instance.DisableFileVerify = (bool?)json["DisableFileVerify"] ?? false;
-                    if (json.ContainsKey("DisableLaunchWrapper")) instance.DisableLaunchWrapper = (bool?)json["DisableLaunchWrapper"] ?? false;                    if (json.ContainsKey("PreLaunchCommand")) instance.PreLaunchCommand = json["PreLaunchCommand"]?.ToString() ?? "";
+                    if (json.ContainsKey("DisableLaunchWrapper")) instance.DisableLaunchWrapper = (bool?)json["DisableLaunchWrapper"] ?? false;
+                    if (json.ContainsKey("PreLaunchCommand")) instance.PreLaunchCommand = json["PreLaunchCommand"]?.ToString() ?? "";
+                    if (json.ContainsKey("CustomIconPath")) instance.CustomIconPath = json["CustomIconPath"]?.ToString() ?? "";
+                    if (json.ContainsKey("UpdateChannel")) instance.UpdateChannel = json["UpdateChannel"]?.ToString() ?? "release";
+                    if (json.ContainsKey("CustomWindowSettings")) instance.CustomWindowSettings = (bool?)json["CustomWindowSettings"] ?? false;
+                    if (json.ContainsKey("CustomWindowWidth")) instance.CustomWindowWidth = (int?)json["CustomWindowWidth"] ?? 854;
+                    if (json.ContainsKey("CustomWindowHeight")) instance.CustomWindowHeight = (int?)json["CustomWindowHeight"] ?? 480;
+                    if (json.ContainsKey("CustomFullscreen")) instance.CustomFullscreen = (bool?)json["CustomFullscreen"] ?? false;
+                    if (json.ContainsKey("CustomMaximizeWindow")) instance.CustomMaximizeWindow = (bool?)json["CustomMaximizeWindow"] ?? false;
+                    if (json.ContainsKey("UseCustomJava")) instance.UseCustomJava = (bool?)json["UseCustomJava"] ?? !string.IsNullOrWhiteSpace(instance.CustomJavaPath);
+                    if (json.ContainsKey("UseCustomJvmArgs")) instance.UseCustomJvmArgs = (bool?)json["UseCustomJvmArgs"] ?? !string.IsNullOrWhiteSpace(instance.CustomJvmArgs);
+                    if (json.ContainsKey("CustomEnvVars")) instance.CustomEnvVars = json["CustomEnvVars"]?.ToString() ?? "";
+                    if (json.ContainsKey("UseCustomHooks")) instance.UseCustomHooks = (bool?)json["UseCustomHooks"] ?? !string.IsNullOrWhiteSpace(instance.PreLaunchCommand);
+                    if (json.ContainsKey("LaunchTimeoutSeconds")) instance.LaunchTimeoutSeconds = (int?)json["LaunchTimeoutSeconds"] ?? 60;
+                    if (json.ContainsKey("WrapperCommand")) instance.WrapperCommand = json["WrapperCommand"]?.ToString() ?? "";
                 }
             }
             catch {}
@@ -630,6 +657,20 @@ namespace TsuruLauncher.Services
                 json["IgnoreJavaCompatibility"] = instance.IgnoreJavaCompatibility;
                 json["DisableFileVerify"] = instance.DisableFileVerify;
                 json["DisableLaunchWrapper"] = instance.DisableLaunchWrapper;
+                json["CustomMinMemoryMb"] = instance.CustomMinMemoryMb;
+                json["CustomIconPath"] = instance.CustomIconPath;
+                json["UpdateChannel"] = instance.UpdateChannel;
+                json["CustomWindowSettings"] = instance.CustomWindowSettings;
+                json["CustomWindowWidth"] = instance.CustomWindowWidth;
+                json["CustomWindowHeight"] = instance.CustomWindowHeight;
+                json["CustomFullscreen"] = instance.CustomFullscreen;
+                json["CustomMaximizeWindow"] = instance.CustomMaximizeWindow;
+                json["UseCustomJava"] = instance.UseCustomJava;
+                json["UseCustomJvmArgs"] = instance.UseCustomJvmArgs;
+                json["CustomEnvVars"] = instance.CustomEnvVars;
+                json["UseCustomHooks"] = instance.UseCustomHooks;
+                json["LaunchTimeoutSeconds"] = instance.LaunchTimeoutSeconds;
+                json["WrapperCommand"] = instance.WrapperCommand;
 
                 string configPath = Path.Combine(instance.GameDir, ProfileFileName);
                 File.WriteAllText(configPath, json.ToString());

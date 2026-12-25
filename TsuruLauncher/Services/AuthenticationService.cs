@@ -71,13 +71,16 @@ namespace TsuruLauncher.Services
 
         private string GenerateOfflineUuid(string username)
         {
+            // 与 Minecraft Java 版 UUID.nameUUIDFromBytes("OfflinePlayer:" + username) 严格保持大端 RFC 4122 字节序一致
+            // （.NET 的 new Guid(byte[]) 会把前 3 段按小端翻转，导致与服务端离线 UUID 不一致）
             string input = "OfflinePlayer:" + username;
             using (MD5 md5 = MD5.Create())
             {
                 byte[] hash = md5.ComputeHash(Encoding.UTF8.GetBytes(input));
-                hash[6] = (byte)((hash[6] & 0x0f) | 0x30);
-                hash[8] = (byte)((hash[8] & 0x3f) | 0x80);
-                return new Guid(hash).ToString();
+                hash[6] = (byte)((hash[6] & 0x0f) | 0x30); // version 3
+                hash[8] = (byte)((hash[8] & 0x3f) | 0x80); // IETF variant
+                string hex = Convert.ToHexString(hash).ToLowerInvariant();
+                return $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..32]}";
             }
         }
 

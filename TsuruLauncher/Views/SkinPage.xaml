@@ -425,14 +425,30 @@
                                                                    Foreground="{DynamicResource AccentForegroundBrush}"/>
                                                     </Border>
 
-                                                    <!-- 删除（悬停才出现，由 code-behind 淡入淡出） -->
-                                                    <Button x:Name="DelBtn" Content="✕" Width="20" Height="20" Padding="0"
-                                                            FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                                            Margin="6" Opacity="0" Cursor="Hand"
+                                                    <!-- 删除（悬停才出现，圆角毛玻璃圆形钮） -->
+                                                    <Button x:Name="DelBtn" Width="22" Height="22" Padding="0"
+                                                            HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                            Margin="6" Opacity="0" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                                            ToolTip="删除皮肤"
                                                             Visibility="{Binding IsNotAddCard, Converter={StaticResource BoolToVis}}"
-                                                            Background="{DynamicResource Surface3Brush}"
-                                                            Foreground="{DynamicResource TextSecondaryBrush}"
-                                                            BorderThickness="0" Click="DeleteSkin_Click" Tag="{Binding}"/>
+                                                            Click="DeleteSkin_Click" Tag="{Binding}">
+                                                        <Button.Template>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border x:Name="Bd" CornerRadius="11"
+                                                                        Background="{DynamicResource Surface3Brush}"
+                                                                        BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1">
+                                                                    <ui:SymbolIcon Symbol="Dismiss24" FontSize="10"
+                                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="Bd" Property="Background" Value="#30EF4444"/>
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Button.Template>
+                                                    </Button>
                                                 </Grid>
                                             </Border>
 

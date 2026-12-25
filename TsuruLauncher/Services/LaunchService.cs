@@ -37,6 +37,12 @@ namespace TsuruLauncher.Services
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        private const int SW_MAXIMIZE = 3;
+
         public LaunchService(NotificationService notificationService, ConfigService configService)
         {
             _notificationService = notificationService;
@@ -65,23 +71,51 @@ namespace TsuruLauncher.Services
             return 8192;
         }
 
-        public async Task<Process?> LaunchGameAsync(GameInstance game, Account account, int globalMaxRamMb, string globalJavaPath, Action<string>? statusCallback = null, Action<int>? progressCallback = null)
+        /// <summary>实时获取系统总内存、可用内存与已使用内存（MB），供版本设置页三段内存可视化条实时展示。</summary>
+        public static (long totalMb, long availableMb, long usedMb) GetSystemMemorySnapshotMB()
+        {
+            try
+            {
+                var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+                if (GlobalMemoryStatusEx(ref status) && status.ullTotalPhys > 0)
+                {
+                    long total = (long)(status.ullTotalPhys / (1024UL * 1024UL));
+                    long avail = (long)(status.ullAvailPhys / (1024UL * 1024UL));
+                    long used = Math.Max(0, total - avail);
+                    return (Math.Max(512, total), Math.Max(0, avail), used);
+                }
+            }
+            catch { }
+
+            long fallbackTotal = GetTotalSystemMemoryMB();
+            return (fallbackTotal, fallbackTotal / 2, fallbackTotal / 2);
+        }
+
+        public async Task<Process?> LaunchGameAsync(
+            GameInstance game,
+            Account account,
+            int globalMaxRamMb,
+            string globalJavaPath,
+            Action<string>? statusCallback = null,
+            Action<int>? progressCallback = null,
+            string? quickPlayServer = null)
         {
             if (string.IsNullOrEmpty(account.Username) || string.IsNullOrEmpty(account.Uuid) || string.IsNullOrEmpty(account.AccessToken))
             {
                 throw new ArgumentException("Invalid Account: Username, UUID, or Access Token is missing.");
             }
 
-            // Refresh a stale Microsoft session before launch
+            // 提前 10 分钟静默刷新临期微软令牌并落盘，避免进服后会话中途过期
             if (account.Type == AccountType.Microsoft &&
                 account.ExpiryTime > 0 &&
-                DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 120 >= account.ExpiryTime)
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600 >= account.ExpiryTime)
             {
-                statusCallback?.Invoke("刷新账号令牌...");
+                statusCallback?.Invoke("刷新微软账号令牌...");
                 try
                 {
                     var authService = new AuthenticationService();
                     await authService.RefreshSessionAsync(account);
+                    _configService.SaveConfigDebounced();
                 }
                 catch (Exception ex)
                 {
@@ -102,6 +136,7 @@ namespace TsuruLauncher.Services
                     {
                         if (!await yggdrasil.RefreshAsync(account))
                             throw new Exception("令牌已失效，请在设置里重新登录外置账号。");
+                        _configService.SaveConfigDebounced();
                         statusCallback?.Invoke("外置登录令牌已刷新");
                     }
                 }
@@ -117,13 +152,22 @@ namespace TsuruLauncher.Services
                     await AuthlibInjectorService.EnsureAsync(s => statusCallback?.Invoke(s));
             }
 
-            statusCallback?.Invoke("校验资源文件...");
-            await ValidateAndRepairAsync(game, statusCallback);
+            if (game.DisableFileVerify)
+            {
+                statusCallback?.Invoke("已跳过启动前文件校验...");
+            }
+            else
+            {
+                statusCallback?.Invoke("校验资源文件...");
+                await ValidateAndRepairAsync(game, statusCallback);
+            }
 
             int minRamMb, maxRamMb;
             ResolveMemorySettings(game, globalMaxRamMb, out minRamMb, out maxRamMb);
 
-            string javaPath = game.UseGlobalSettings ? globalJavaPath : game.CustomJavaPath;
+            string javaPath = (game.UseCustomJava && !string.IsNullOrWhiteSpace(game.CustomJavaPath))
+                ? game.CustomJavaPath
+                : (!game.UseGlobalSettings && !string.IsNullOrWhiteSpace(game.CustomJavaPath) ? game.CustomJavaPath : globalJavaPath);
             if (string.IsNullOrEmpty(javaPath)) javaPath = globalJavaPath;
             if (string.IsNullOrEmpty(javaPath)) throw new ArgumentException("Java path is missing!");
 
@@ -148,12 +192,18 @@ namespace TsuruLauncher.Services
             }
             int majorVer = javaInfo != null ? javaService.GetMajorVersion(javaInfo.Version) : 0;
 
-            if (javaInfo == null || (game.RequiredJavaVersion > 0 && majorVer < game.RequiredJavaVersion))
+            if (!game.IgnoreJavaCompatibility && (javaInfo == null || (game.RequiredJavaVersion > 0 && majorVer < game.RequiredJavaVersion)))
             {
                 var bestJava = javaService.AutoDetectBestJava(game.RequiredJavaVersion);
                 if (!string.IsNullOrEmpty(bestJava))
                 {
                     javaPath = bestJava;
+                    try
+                    {
+                        var switchedInfo = javaService.GetJavaInfo(javaPath);
+                        if (switchedInfo != null) majorVer = javaService.GetMajorVersion(switchedInfo.Version);
+                    }
+                    catch { }
                     _notificationService.Show("Java 自动切换", $"已自动切换至适配 Java", NotificationType.Info);
                 }
                 else
@@ -227,12 +277,15 @@ namespace TsuruLauncher.Services
             var sbArgs = new StringBuilder();
 
             BuildJvmArguments(sbArgs, game, account, assetsPath, nativesPath, logFile,
-                minRamMb, maxRamMb, classpath, Log);
+                minRamMb, maxRamMb, majorVer, classpath, Log);
 
-            BuildGameArguments(sbArgs, game, account, assetsPath, classpath, Log);
+            BuildGameArguments(sbArgs, game, account, assetsPath, classpath, quickPlayServer, Log);
 
             statusCallback?.Invoke("启动游戏进程...");
-            Process? process = StartGameProcess(javaPath, sbArgs.ToString().Trim(), game.GameDir, nativesPath, Log, game.PreLaunchCommand);
+            string? preCmd = (game.UseCustomHooks || !string.IsNullOrWhiteSpace(game.PreLaunchCommand)) ? game.PreLaunchCommand : null;
+            int hookTimeoutSec = Math.Clamp(game.LaunchTimeoutSeconds > 0 ? game.LaunchTimeoutSeconds : 60, 10, 600);
+            Process? process = StartGameProcess(javaPath, sbArgs.ToString().Trim(), game.GameDir, nativesPath, Log,
+                preCmd, hookTimeoutSec, game.CustomEnvVars);
             if (process == null)
             {
                 CloseLogWriter();
@@ -240,7 +293,34 @@ namespace TsuruLauncher.Services
             }
 
             WireProcessOutput(process, Log, CloseLogWriter);
+
+            // 实例勾选「最大化窗口」且未启用全屏时，等待主窗口句柄出现后自动最大化
+            if (game.CustomWindowSettings && game.CustomMaximizeWindow && !game.CustomFullscreen)
+            {
+                _ = MaximizeGameWindowWhenReadyAsync(process, Log);
+            }
+
             return process;
+        }
+
+        private static async Task MaximizeGameWindowWhenReadyAsync(Process process, Action<string> Log)
+        {
+            try
+            {
+                for (int i = 0; i < 60; i++)
+                {
+                    if (process.HasExited) return;
+                    process.Refresh();
+                    if (process.MainWindowHandle != IntPtr.Zero)
+                    {
+                        ShowWindow(process.MainWindowHandle, SW_MAXIMIZE);
+                        Log("[Display] 已最大化 Minecraft 窗口");
+                        return;
+                    }
+                    await Task.Delay(400).ConfigureAwait(false);
+                }
+            }
+            catch { }
         }
 
         private void ResolveMemorySettings(GameInstance game, int globalMaxRam, out int minRam, out int maxRam)
@@ -275,46 +355,86 @@ namespace TsuruLauncher.Services
 
         private void ExtractNatives(GameInstance game, string librariesPath, string nativesPath, Action<string> Log)
         {
+            var nativeJars = new System.Collections.Generic.List<(string name, string fullPath)>();
+            foreach (var lib in game.Libraries)
+            {
+                string fullPath = Path.Combine(librariesPath, lib.Path.Replace('/', Path.DirectorySeparatorChar));
+                bool isNative = lib.Name.Contains("natives-windows") || lib.Path.Contains("natives-windows");
+                if (isNative && File.Exists(fullPath))
+                    nativeJars.Add((lib.Name, fullPath));
+            }
+
+            // 计算本地库指纹：文件集合、大小与修改时间完全一致且 natives 目录已有解压产物则直接复用，跳过删除重解压
+            string fingerprintFile = Path.Combine(nativesPath, ".tsuru-natives.fp");
+            string fingerprint = ComputeNativesFingerprint(nativeJars);
+            if (Directory.Exists(nativesPath) && File.Exists(fingerprintFile))
+            {
+                try
+                {
+                    string existing = File.ReadAllText(fingerprintFile).Trim();
+                    bool hasBinaries = nativeJars.Count == 0 ||
+                                       Directory.EnumerateFiles(nativesPath, "*.dll", SearchOption.TopDirectoryOnly).Any();
+                    if (string.Equals(existing, fingerprint, StringComparison.Ordinal) && hasBinaries)
+                    {
+                        Log($"[Native] 命中缓存指纹，跳过重复解压 ({nativeJars.Count} libs)");
+                        return;
+                    }
+                }
+                catch { }
+            }
+
             if (Directory.Exists(nativesPath))
-                try { Directory.Delete(nativesPath, true); } catch {}
+                try { Directory.Delete(nativesPath, true); } catch { }
             Directory.CreateDirectory(nativesPath);
 
             string fullNativesRoot = Path.GetFullPath(nativesPath);
             if (!fullNativesRoot.EndsWith(Path.DirectorySeparatorChar))
                 fullNativesRoot += Path.DirectorySeparatorChar;
 
-            foreach (var lib in game.Libraries)
+            foreach (var (libName, fullPath) in nativeJars)
             {
-                string fullPath = Path.Combine(librariesPath, lib.Path.Replace('/', Path.DirectorySeparatorChar));
-                bool isNative = lib.Name.Contains("natives-windows") || lib.Path.Contains("natives-windows");
-
-                if (File.Exists(fullPath) && isNative)
+                try
                 {
-                    try
+                    using (var archive = ZipFile.OpenRead(fullPath))
                     {
-                        using (var archive = ZipFile.OpenRead(fullPath))
+                        foreach (var entry in archive.Entries)
                         {
-                            foreach (var entry in archive.Entries)
+                            if ((entry.FullName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                                 entry.FullName.EndsWith(".so", StringComparison.OrdinalIgnoreCase) ||
+                                 entry.FullName.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase))
+                                && !entry.FullName.Contains("META-INF", StringComparison.OrdinalIgnoreCase))
                             {
-                                if ((entry.FullName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
-                                     entry.FullName.EndsWith(".so", StringComparison.OrdinalIgnoreCase) ||
-                                     entry.FullName.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase))
-                                    && !entry.FullName.Contains("META-INF", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    string safeFileName = Path.GetFileName(entry.Name);
-                                    if (string.IsNullOrEmpty(safeFileName)) continue;
-                                    string destFile = Path.GetFullPath(Path.Combine(nativesPath, safeFileName));
-                                    if (!destFile.StartsWith(fullNativesRoot, StringComparison.OrdinalIgnoreCase))
-                                        continue; // 防 Zip Slip 路径穿越
-                                    entry.ExtractToFile(destFile, true);
-                                }
+                                string safeFileName = Path.GetFileName(entry.Name);
+                                if (string.IsNullOrEmpty(safeFileName)) continue;
+                                string destFile = Path.GetFullPath(Path.Combine(nativesPath, safeFileName));
+                                if (!destFile.StartsWith(fullNativesRoot, StringComparison.OrdinalIgnoreCase))
+                                    continue; // 防 Zip Slip 路径穿越
+                                entry.ExtractToFile(destFile, true);
                             }
                         }
-                        Log($"[Native] OK: {lib.Name}");
                     }
-                    catch (Exception ex) { Log($"[Native] FAIL {lib.Name}: {ex.Message}"); }
+                    Log($"[Native] OK: {libName}");
                 }
+                catch (Exception ex) { Log($"[Native] FAIL {libName}: {ex.Message}"); }
             }
+
+            try { File.WriteAllText(fingerprintFile, fingerprint); } catch { }
+        }
+
+        private static string ComputeNativesFingerprint(System.Collections.Generic.List<(string name, string fullPath)> nativeJars)
+        {
+            var sb = new StringBuilder();
+            foreach (var (_, path) in nativeJars.OrderBy(x => x.fullPath, StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var fi = new FileInfo(path);
+                    sb.Append(path.ToLowerInvariant()).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append('\n');
+                }
+                catch { }
+            }
+            byte[] hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+            return Convert.ToHexString(hash);
         }
 
         private string BuildClasspath(GameInstance game, string librariesPath, Action<string> Log)
@@ -344,16 +464,25 @@ namespace TsuruLauncher.Services
 
         private void BuildJvmArguments(StringBuilder sbArgs, GameInstance game, Account account,
             string assetsPath, string nativesPath, string logFile,
-            int minRamMb, int maxRamMb, string classpath, Action<string> Log)
+            int minRamMb, int maxRamMb, int javaMajorVersion, string classpath, Action<string> Log)
         {
             sbArgs.Append($"-Xms{minRamMb}M ");
             sbArgs.Append($"-Xmx{maxRamMb}M ");
 
-            sbArgs.Append("-XX:+UseG1GC ");
-            sbArgs.Append("-XX:MaxGCPauseMillis=200 ");
-            sbArgs.Append("-XX:+UnlockExperimentalVMOptions ");
-            sbArgs.Append("-XX:G1NewSizePercent=20 ");
-            sbArgs.Append("-XX:G1ReservePercent=20 ");
+            if (_configService.Settings.UseGenerationalZgc && javaMajorVersion >= 21)
+            {
+                sbArgs.Append("-XX:+UseZGC ");
+                sbArgs.Append("-XX:+ZGenerational ");
+                Log($"[GC] Java {javaMajorVersion} 启用分代 ZGC (-XX:+UseZGC -XX:+ZGenerational)");
+            }
+            else
+            {
+                sbArgs.Append("-XX:+UseG1GC ");
+                sbArgs.Append("-XX:MaxGCPauseMillis=200 ");
+                sbArgs.Append("-XX:+UnlockExperimentalVMOptions ");
+                sbArgs.Append("-XX:G1NewSizePercent=20 ");
+                sbArgs.Append("-XX:G1ReservePercent=20 ");
+            }
 
             sbArgs.Append($"-Djava.library.path=\"{nativesPath}\" ");
             sbArgs.Append($"-Dorg.lwjgl.librarypath=\"{nativesPath}\" ");
@@ -388,9 +517,8 @@ namespace TsuruLauncher.Services
             if (!string.IsNullOrEmpty(_configService.Settings.GlobalJvmArguments))
                 sbArgs.Append(_configService.Settings.GlobalJvmArguments).Append(" ");
 
-            // Per-version JVM arguments (tsuru_profile.json，v1.x 时叫 lyzl_profile.json)
-            // — only when the version is not using global settings
-            if (!game.UseGlobalSettings && !string.IsNullOrEmpty(game.CustomJvmArgs))
+            // Per-version JVM arguments
+            if ((game.UseCustomJvmArgs || !game.UseGlobalSettings) && !string.IsNullOrEmpty(game.CustomJvmArgs))
                 sbArgs.Append(ReplacePlaceholders(game.CustomJvmArgs, game, account, assetsPath, classpath)).Append(" ");
 
             if (game.LogConfig != null && !string.IsNullOrEmpty(game.LogConfig.Argument))
@@ -422,20 +550,63 @@ namespace TsuruLauncher.Services
         }
 
         private void BuildGameArguments(StringBuilder sbArgs, GameInstance game, Account account,
-            string assetsPath, string classpath, Action<string> Log)
+            string assetsPath, string classpath, string? quickPlayServer, Action<string> Log)
         {
             if (!string.IsNullOrEmpty(game.MinecraftArguments))
             {
                 string args = ReplacePlaceholders(game.MinecraftArguments, game, account, assetsPath, classpath);
-                sbArgs.Append(args);
+                sbArgs.Append(args).Append(' ');
             }
             else
             {
                 foreach (var arg in game.GameArguments)
                 {
                     string val = ReplacePlaceholders(arg.Value, game, account, assetsPath, classpath);
-                    sbArgs.Append(val).Append(" ");
+                    sbArgs.Append(val).Append(' ');
                 }
+            }
+
+            // 优先应用实例级自定义窗口设置，否则回退全局窗口设置
+            string currentArgs = sbArgs.ToString();
+            int winW = game.CustomWindowSettings ? game.CustomWindowWidth : _configService.Settings.WindowWidth;
+            int winH = game.CustomWindowSettings ? game.CustomWindowHeight : _configService.Settings.WindowHeight;
+            bool fullscreen = game.CustomWindowSettings ? game.CustomFullscreen : _configService.Settings.Fullscreen;
+            if (winW > 0 && winH > 0 && (game.CustomWindowSettings || winW != 854 || winH != 480))
+            {
+                if (!currentArgs.Contains("--width", StringComparison.Ordinal))
+                {
+                    sbArgs.Append($"--width {winW} --height {winH} ");
+                    Log($"[Display] resolution = {winW}x{winH} (instance={game.CustomWindowSettings})");
+                }
+            }
+            if (fullscreen && !currentArgs.Contains("--fullscreen", StringComparison.Ordinal))
+            {
+                sbArgs.Append("--fullscreen ");
+                Log($"[Display] fullscreen = true (instance={game.CustomWindowSettings})");
+            }
+
+            // 一键直连服务器（1.20+ 走 --quickPlayMultiplayer，旧版走 --server --port）
+            if (!string.IsNullOrWhiteSpace(quickPlayServer))
+            {
+                string trimmed = quickPlayServer.Trim();
+                bool modernQuickPlay = IsModernQuickPlayVersion(game.Id);
+                if (modernQuickPlay)
+                {
+                    sbArgs.Append($"--quickPlayMultiplayer \"{trimmed}\" ");
+                }
+                else
+                {
+                    string host = trimmed;
+                    string port = "25565";
+                    int colon = trimmed.LastIndexOf(':');
+                    if (colon > 0 && colon + 1 < trimmed.Length && int.TryParse(trimmed[(colon + 1)..], out _))
+                    {
+                        host = trimmed[..colon];
+                        port = trimmed[(colon + 1)..];
+                    }
+                    sbArgs.Append($"--server \"{host}\" --port {port} ");
+                }
+                Log($"[QuickPlay] server = {trimmed} (modern={modernQuickPlay})");
             }
 
             // ── 版本设置页里配的项（以前只保存不生效，甚至根本不保存）──────
@@ -458,13 +629,20 @@ namespace TsuruLauncher.Services
                 sbArgs.Append(_configService.Settings.GlobalGameArguments).Append(" ");
         }
 
-        private Process? StartGameProcess(string javaPath, string arguments, string workingDir, string nativesPath, Action<string> Log,
-            string? preLaunchCommand = null)
+        private static bool IsModernQuickPlayVersion(string versionId)
         {
-            // ── 版本设置页里的「启动前执行命令」──────────────────────────
-            // 以前这个输入框只存在于界面上：不保存、也不执行。现在真正跑一次。
-            // 用 cmd /c 是为了支持用户写管道、重定向这类 shell 语法；
-            // 最多等 30 秒，超时就继续启动（不能让一条卡住的命令把游戏堵死）。
+            if (string.IsNullOrWhiteSpace(versionId)) return true;
+            var m = System.Text.RegularExpressions.Regex.Match(versionId, @"\b(\d+)\.(\d+)");
+            if (!m.Success) return true;
+            if (!int.TryParse(m.Groups[1].Value, out int major) || !int.TryParse(m.Groups[2].Value, out int minor))
+                return true;
+            // Minecraft 1.20+ 或新年度版本号（如 26.x）均支持 --quickPlayMultiplayer
+            return major >= 2 || (major == 1 && minor >= 20);
+        }
+
+        private Process? StartGameProcess(string javaPath, string arguments, string workingDir, string nativesPath, Action<string> Log,
+            string? preLaunchCommand = null, int hookTimeoutSeconds = 60, string? customEnvVars = null)
+        {
             if (!string.IsNullOrWhiteSpace(preLaunchCommand))
             {
                 try
@@ -480,12 +658,11 @@ namespace TsuruLauncher.Services
                     });
                     if (pre != null)
                     {
-                        // 并发异步读取 stdout/stderr，避免管道缓冲满导致永久死锁，并真正落实 30s 超时
                         var outTask = pre.StandardOutput.ReadToEndAsync();
                         var errTask = pre.StandardError.ReadToEndAsync();
-                        if (!pre.WaitForExit(30000))
+                        if (!pre.WaitForExit(hookTimeoutSeconds * 1000))
                         {
-                            Log("[PreLaunch] 超时 30s，已终止并继续启动");
+                            Log($"[PreLaunch] 超时 {hookTimeoutSeconds}s，已终止并继续启动");
                             try { pre.Kill(true); } catch { }
                         }
                         string stdout = outTask.Wait(1000) ? outTask.Result : string.Empty;
@@ -511,6 +688,24 @@ namespace TsuruLauncher.Services
                 CreateNoWindow = true
             };
 
+            if (!string.IsNullOrWhiteSpace(customEnvVars))
+            {
+                foreach (var entry in customEnvVars.Split(new[] { '\r', '\n', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int eq = entry.IndexOf('=');
+                    if (eq > 0 && eq < entry.Length - 1)
+                    {
+                        string k = entry[..eq].Trim();
+                        string v = entry[(eq + 1)..].Trim();
+                        if (!string.IsNullOrEmpty(k))
+                        {
+                            psi.EnvironmentVariables[k] = v;
+                            Log($"[Env] {k}={v}");
+                        }
+                    }
+                }
+            }
+
             try
             {
                 var currentPath = psi.EnvironmentVariables["PATH"] ?? Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -519,9 +714,10 @@ namespace TsuruLauncher.Services
             }
             catch { }
 
-            var cmd = $"\"{psi.FileName}\" {psi.Arguments}";
-            Log($"[CMD] {cmd}");
-            try { File.WriteAllText(Path.Combine(workingDir, "debug_launch_cmd.txt"), cmd); } catch { }
+            // 脱敏敏感访问令牌后再写入日志与调试命令文件，杜绝明文 JWT 落盘泄露
+            var safeCmd = RedactSensitiveLaunchArgs($"\"{psi.FileName}\" {psi.Arguments}");
+            Log($"[CMD] {safeCmd}");
+            try { File.WriteAllText(Path.Combine(workingDir, "debug_launch_cmd.txt"), safeCmd); } catch { }
 
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
@@ -563,6 +759,16 @@ namespace TsuruLauncher.Services
 
         #region Placeholder Replacement
 
+        private static string RedactSensitiveLaunchArgs(string cmd)
+        {
+            if (string.IsNullOrEmpty(cmd)) return cmd;
+            return System.Text.RegularExpressions.Regex.Replace(
+                cmd,
+                @"(--accessToken\s+)(?:""[^""]*""|\S+)",
+                "$1[REDACTED]",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+
         // Quote values that may contain spaces so they survive command-line parsing.
         // (Templates in version JSONs never wrap these placeholders in quotes themselves.)
         private static string QuoteIfNeeded(string value)
@@ -595,8 +801,10 @@ namespace TsuruLauncher.Services
             result = result.Replace("${quickPlaySingleplayer}", "");
             result = result.Replace("${quickPlayMultiplayer}", "");
             result = result.Replace("${quickPlayRealms}", "");
-            result = result.Replace("${resolution_width}", _configService.Settings.WindowWidth.ToString());
-            result = result.Replace("${resolution_height}", _configService.Settings.WindowHeight.ToString());
+            int effectiveW = game.CustomWindowSettings && game.CustomWindowWidth > 0 ? game.CustomWindowWidth : _configService.Settings.WindowWidth;
+            int effectiveH = game.CustomWindowSettings && game.CustomWindowHeight > 0 ? game.CustomWindowHeight : _configService.Settings.WindowHeight;
+            result = result.Replace("${resolution_width}", effectiveW.ToString());
+            result = result.Replace("${resolution_height}", effectiveH.ToString());
 
             if (!string.IsNullOrEmpty(classpath))
                 result = result.Replace("${classpath}", QuoteIfNeeded(classpath));

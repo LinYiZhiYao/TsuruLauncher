@@ -15,7 +15,9 @@
 ; ═══════════════════════════════════════════════════════════════
 
 #define MyAppName "Tsuru Launcher"
-#define MyAppVersion "1.1.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.0"
+#endif
 #define MyAppPublisher "Tsuru"
 #define MyAppURL "https://github.com/linyizhiyao/TsuruLauncher"
 #define MyAppExeName "TsuruLauncher.exe"
@@ -42,7 +44,9 @@ OutputBaseFilename=Tsuru-Launcher-Setup-v{#MyAppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-PrivilegesRequired=admin
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ChangesAssociations=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 UninstallDisplayName={#MyAppName}
@@ -53,6 +57,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
+Name: "mrpackassoc"; Description: "Associate .mrpack modpack files with Tsuru Launcher"; GroupDescription: "File associations:"
+
+[Registry]
+Root: HKA; Subkey: "Software\Classes\.mrpack"; ValueType: string; ValueName: ""; ValueData: "TsuruLauncher.MrPack"; Flags: uninsdeletevalue; Tasks: mrpackassoc
+Root: HKA; Subkey: "Software\Classes\TsuruLauncher.MrPack"; ValueType: string; ValueName: ""; ValueData: "Modrinth Modpack (.mrpack)"; Flags: uninsdeletekey; Tasks: mrpackassoc
+Root: HKA; Subkey: "Software\Classes\TsuruLauncher.MrPack\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Tasks: mrpackassoc
+Root: HKA; Subkey: "Software\Classes\TsuruLauncher.MrPack\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: mrpackassoc
 
 [Files]
 ; 整个 publish 目录递归打包（含 runtimes\ 下的 WebView2Loader.dll）

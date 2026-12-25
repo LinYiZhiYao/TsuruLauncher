@@ -121,7 +121,7 @@ namespace TsuruLauncher.Controls
             {
                 VerticalAlignment = VerticalAlignment.Top,
                 Height = 36,
-                CornerRadius = new CornerRadius(22, 22, 0, 0),
+                CornerRadius = new CornerRadius(21, 21, 0, 0),
                 Background = topSheen,
                 Opacity = 0.72,
                 IsHitTestVisible = false,
@@ -182,6 +182,7 @@ namespace TsuruLauncher.Controls
                 Foreground = textDim,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
+                FocusVisualStyle = null,
                 Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
@@ -222,6 +223,7 @@ namespace TsuruLauncher.Controls
                     Margin = new Thickness(22, 0, 22, 14),
                     FontSize = 12.5,
                     Foreground = textSec,
+                    FocusVisualStyle = null,
                     Cursor = Cursors.Hand,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
@@ -386,9 +388,10 @@ namespace TsuruLauncher.Controls
                 Foreground = fg,
                 Background = bg,
                 BorderBrush = isPrimary
-                    ? Utilities.ThemeBrush.Get("LiquidPillBorderBrush", Brushes.Transparent)
+                    ? Utilities.ThemeBrush.Get("LiquidAccentOuterBorderBrush", Brushes.Transparent)
                     : Utilities.ThemeBrush.Border,
                 BorderThickness = new Thickness(1),
+                FocusVisualStyle = null,
                 Cursor = Cursors.Hand,
                 MinWidth = 92,
                 HorizontalContentAlignment = HorizontalAlignment.Center,

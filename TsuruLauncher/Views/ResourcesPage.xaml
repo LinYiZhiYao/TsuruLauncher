@@ -683,8 +683,14 @@
         <!-- 列表行卡片：缩略图 + 标题 + 平台徽标 + 简介 + 标签行 + 下载量 + 更新时间 + 「+ 安装」 -->
         <DataTemplate x:Key="ProjectRowTemplate">
             <Border Background="{DynamicResource GlassLightBrush}" BorderBrush="{DynamicResource GlassBorderBrush}"
-                    BorderThickness="1" CornerRadius="15" Padding="12,10" Margin="0,0,0,8" Cursor="Hand"
+                    BorderThickness="1" CornerRadius="16" Padding="12,10" Margin="0,0,0,8" Cursor="Hand"
                     MouseLeftButtonUp="ProjectCard_Click" MouseEnter="ProjectRow_MouseEnter" Tag="{Binding Project}"
+                    motion:LiquidGlassAssist.EnableSpecular="True"
+                    motion:LiquidGlassAssist.SpecularIntensity="0.62"
+                    motion:LiquidGlassAssist.SpecularRadius="160"
+                    motion:MotionAssist.PressScale="0.985"
+                    motion:MotionAssist.PressScaleMs="130"
+                    motion:MotionAssist.PressScaleEase="LiquidSpringSnappy"
                     motion:MotionAssist.HoverTintBrush="{DynamicResource GlassHoverBrush}"
                     motion:MotionAssist.HoverTintMs="200"
                     motion:MotionAssist.HoverTintOpacity="0.20"
@@ -909,13 +915,30 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- 标题 + 内容源提示 -->
+            <!-- 标题 + 内容源提示 + 快速镜像/刷新 -->
             <Grid Grid.Row="0" Margin="20,0,20,10">
-                <StackPanel>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
                     <TextBlock Text="{Binding SelectedCategory, Converter={StaticResource CategoryNameConverter}}"
                                FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                     <TextBlock FontSize="11.5" Margin="0,3,0,0" Foreground="{DynamicResource TextTertiaryBrush}"
                                TextTrimming="CharacterEllipsis" Text="{Binding SourceNotice}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource ToolButton}" Height="32" Margin="0,0,8,0"
+                            Content="{Binding MirrorToggleText}" ToolTip="{Binding MirrorToggleToolTip}"
+                            Command="{Binding ToggleModrinthMirrorCommand}"/>
+                    <Button Style="{StaticResource ToolButton}" Height="32" Padding="12,0"
+                            AutomationProperties.AutomationId="S2RefreshBtn"
+                            Command="{Binding RefreshResourcesCommand}" ToolTip="清除当前资源缓存并重新加载">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="13.5" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="刷新" FontSize="12" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
 
@@ -1031,6 +1054,31 @@
 
                         <!-- 精选 -->
                         <StackPanel x:Name="FeaturedPanel" Visibility="{Binding ShowFeatured, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <!-- 加载失败 / 镜像切换引导卡 -->
+                            <Border Margin="0,0,0,14" Padding="18,16" CornerRadius="16"
+                                    Background="{DynamicResource GlassLightBrush}"
+                                    BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
+                                    Visibility="{Binding HasFeaturedError, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <TextBlock Text="资源加载遇到问题" FontSize="13.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding FeaturedErrorMessage}" FontSize="12" Margin="0,4,0,0"
+                                                   TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="切换国内镜像" Style="{StaticResource ToolButton}" Height="32" Margin="0,0,8,0"
+                                                Command="{Binding ToggleModrinthMirrorCommand}"/>
+                                        <Button Content="重新加载" Style="{StaticResource PrimaryPill}" Height="32" Padding="14,0" FontSize="12"
+                                                Command="{Binding RefreshResourcesCommand}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
                             <Grid Margin="0,0,0,10">
                                 <TextBlock Text="🔥 热门" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 <TextBlock Text="社区下载最多" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -1046,13 +1094,13 @@
                             <ItemsControl x:Name="FeaturedTrendingList" ItemsSource="{Binding TrendingRowsView}" ItemTemplate="{StaticResource ProjectRowTemplate}"
                                           Visibility="Collapsed"/>
 
-                            <!-- 骨架 -->
-                            <ItemsControl ItemsSource="{Binding TrendingMods}" ItemTemplate="{StaticResource SkeletonCardTemplate}"
+                            <!-- 骨架（绑定固定 6 项占位，避免加载中 TrendingMods 为空导致全白） -->
+                            <ItemsControl ItemsSource="{Binding SkeletonPlaceholders}" ItemTemplate="{StaticResource SkeletonCardTemplate}"
                                           Visibility="{Binding IsFeaturedLoading, Converter={StaticResource BooleanToVisibilityConverter}}">
                                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><seg:ResponsiveWrapPanel ItemGap="10" TargetItemWidth="{Binding GridTargetItemWidth}"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                             </ItemsControl>
 
-                            <Grid Margin="0,8,0,10">
+                            <Grid Margin="0,12,0,10">
                                 <TextBlock Text="🆕 最新" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 <TextBlock Text="最近更新" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextTertiaryBrush}"/>
@@ -1063,6 +1111,10 @@
                             </ItemsControl>
                             <ItemsControl x:Name="FeaturedNewestList" ItemsSource="{Binding NewestRowsView}" ItemTemplate="{StaticResource ProjectRowTemplate}"
                                           Visibility="Collapsed"/>
+                            <ItemsControl ItemsSource="{Binding SkeletonPlaceholders}" ItemTemplate="{StaticResource SkeletonCardTemplate}"
+                                          Visibility="{Binding IsFeaturedLoading, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><seg:ResponsiveWrapPanel ItemGap="10" TargetItemWidth="{Binding GridTargetItemWidth}"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            </ItemsControl>
                         </StackPanel>
 
                         <!-- 搜索结果 -->
@@ -1099,15 +1151,27 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- 空状态 -->
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="320"
-                            Visibility="{Binding ShowEmptyState, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <TextBlock Text="🔍" FontSize="42" HorizontalAlignment="Center" Opacity="0.6"/>
-                    <TextBlock Text="未找到内容" FontSize="15" FontWeight="SemiBold" Margin="0,14,0,0" HorizontalAlignment="Center"
-                               Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    <TextBlock Text="换个关键词或内容源试试" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center"
-                               Foreground="{DynamicResource TextTertiaryBrush}"/>
-                </StackPanel>
+                <!-- 空状态 / 失败恢复卡片 -->
+                <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="380" Padding="24,22" CornerRadius="20"
+                        Background="{DynamicResource GlassLightBrush}" BorderBrush="{DynamicResource GlassBorderBrush}" BorderThickness="1"
+                        Visibility="{Binding ShowEmptyState, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <StackPanel>
+                        <TextBlock Text="🔍" FontSize="38" HorizontalAlignment="Center" Opacity="0.72"/>
+                        <TextBlock Text="未找到匹配的资源" FontSize="15" FontWeight="SemiBold" Margin="0,12,0,0" HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="可尝试清除筛选条件、换个关键词，或切换至国内 MCIM 镜像重新加载" FontSize="12" Margin="0,6,0,0"
+                                   HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextTertiaryBrush}"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
+                            <Button Content="清除筛选" Style="{StaticResource ToolButton}" Height="32" Margin="0,0,8,0"
+                                    Command="{Binding ClearFiltersCommand}"/>
+                            <Button Content="切换镜像" Style="{StaticResource ToolButton}" Height="32" Margin="0,0,8,0"
+                                    Command="{Binding ToggleModrinthMirrorCommand}"/>
+                            <Button Content="重新加载" Style="{StaticResource PrimaryPill}" Height="32" Padding="14,0" FontSize="12"
+                                    Command="{Binding RefreshResourcesCommand}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
 
 
                 <!-- 本地 Mod 面板 -->
