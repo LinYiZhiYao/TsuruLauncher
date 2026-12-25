@@ -1047,8 +1047,7 @@ namespace TsuruLauncher.ViewModels
             }
         }
 
-        /// <summary>
-        /// <summary>检查更新：直接查询 GitHub Releases API (LinYiZhiYao/TsuruLauncher)，展示更新日志并直达下载。</summary>
+        /// <summary>检查更新：直接查询 GitHub Releases API (linyizhiyao/TsuruLauncher)，展示更新日志并直达下载。</summary>
         [CommunityToolkit.Mvvm.Input.RelayCommand]
         private async Task CheckUpdateAsync()
         {
@@ -1057,7 +1056,7 @@ namespace TsuruLauncher.ViewModels
             {
                 using var req = new System.Net.Http.HttpRequestMessage(
                     System.Net.Http.HttpMethod.Get,
-                    "https://api.github.com/repos/LinYiZhiYao/TsuruLauncher/releases/latest");
+                    "https://api.github.com/repos/linyizhiyao/TsuruLauncher/releases/latest");
                 req.Headers.UserAgent.ParseAdd("TsuruLauncher/" + current);
                 req.Headers.Accept.ParseAdd("application/vnd.github+json");
 
@@ -1073,7 +1072,7 @@ namespace TsuruLauncher.ViewModels
                 string tag = (release["tag_name"]?.ToString() ?? string.Empty).Trim();
                 string latest = tag.TrimStart('v', 'V');
                 string htmlUrl = release["html_url"]?.ToString()
-                    ?? "https://github.com/LinYiZhiYao/TsuruLauncher/releases/latest";
+                    ?? "https://github.com/linyizhiyao/TsuruLauncher/releases/latest";
 
                 // 优先取安装包 .exe 资产链接，没有则打开 Release 页面
                 string? setupAssetUrl = release["assets"]?
