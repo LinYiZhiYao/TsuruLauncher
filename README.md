@@ -12,9 +12,26 @@ Windows 10+ · .NET 8 · WPF · GPL-3.0
 [![.NET](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/download/dotnet/8.0)
 [![License](https://img.shields.io/github/license/LinYiZhiYao/TsuruLauncher?style=flat-square)](LICENSE)
 
-[下载](#下载) · [界面](#界面) · [设计](#设计) · [从源码构建](#从源码构建) · [版本历史](#版本历史)
+[![WPF 版](https://img.shields.io/badge/当前仓库-WPF%20%2F%20.NET%208%20版-10B981?style=flat-square&logo=dotnet)](https://github.com/LinYiZhiYao/TsuruLauncher)
+[![Rust 重构版](https://img.shields.io/badge/姊妹仓库-Rust%20%2B%20Tauri%20v2%20版-CE422B?style=flat-square&logo=rust)](https://github.com/LinYiZhiYao/TsuruLauncher-Rust)
+
+[双版本索引](#双版本同步维护索引) · [下载](#下载) · [界面](#界面) · [设计](#设计) · [从源码构建](#从源码构建) · [版本历史](#版本历史)
 
 </div>
+
+---
+
+## 双版本同步维护索引
+
+**Tsuru Launcher** 采用 **WPF (.NET 8)** 与 **Rust + Tauri v2** 双线同步维护，功能矩阵、iOS 26 液态玻璃美学、动效曲线与 Release 版本号保持完全一致，且两版配置文件互相隔离，可在同一台电脑上放心并存：
+
+| 维度 | **WPF 版 (`TsuruLauncher`)（当前仓库）** | [Rust 版 (`TsuruLauncher-Rust`)](https://github.com/LinYiZhiYao/TsuruLauncher-Rust) |
+|------|------|------|
+| **技术栈** | C# / .NET 8 / WPF / WPF-UI | Rust + Tauri v2 + 原生 GPU WebView2 |
+| **运行依赖** | Windows 10+ & .NET 8 桌面运行时 | 免 .NET 运行时，单文件 ~11 MB 即点即用 |
+| **配置文件** | `%APPDATA%\TsuruLauncher\config.json` | `%APPDATA%\TsuruLauncher\config-rs.json`（独立隔离） |
+| **同步版本** | `v1.2.0` | `v1.2.0` |
+| **适合人群** | 习惯原生 WPF 渲染与完整桌面安装向导 | 追求轻量单文件、GPU 实时模糊与 120fps 弹簧动效 |
 
 ---
 
